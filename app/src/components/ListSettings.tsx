@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { DateField } from './DateField';
-import { Button, Choices, Field, Notice, Sheet, styles, T } from './ui';
+import { Button, Choices, ConfirmButton, Field, Notice, Sheet, styles, T } from './ui';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import type { ListPatch } from '@/lib/api';
 import { deleteList } from '@/lib/owner';
@@ -145,7 +145,6 @@ export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) 
 }
 
 function DeleteList({ list, token }: { list: List; token: string }) {
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -161,13 +160,15 @@ function DeleteList({ list, token }: { list: List; token: string }) {
     }
   }
 
-  if (!confirming) return <Button label="Delete list" onPress={() => setConfirming(true)} />;
   return (
-    <View style={styles.section}>
-      <T>Delete {list.title} and all its wishes? This cannot be undone.</T>
+    <ConfirmButton
+      label="Delete list"
+      question={`Delete ${list.title} and all its wishes? This cannot be undone.`}
+      confirmLabel="Yes, delete list"
+      busy={busy}
+      onConfirm={destroy}
+    >
       <Notice text={error} />
-      <Button label="Yes, delete list" busy={busy} onPress={destroy} />
-      <Button kind="quiet" label="Cancel" disabled={busy} onPress={() => setConfirming(false)} />
-    </View>
+    </ConfirmButton>
   );
 }

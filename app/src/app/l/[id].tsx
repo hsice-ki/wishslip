@@ -28,20 +28,27 @@ function ListScreen({ id }: { id: string }) {
     router.replace('/');
   }
 
+  const failed = !data || gone || badToken || lostKey;
+  const errorTitle = gone
+    ? 'This list is gone'
+    : lostKey
+      ? 'Edit key unreadable'
+      : 'The list did not load';
+  const heading = !failed ? data.list.title : loading ? 'Loading list' : errorTitle;
+
   return (
     <Screen
       theme={data?.list.theme}
-      documentTitle={data ? `${data.list.title} · Wishslip` : 'Wishslip'}
+      documentTitle={`${heading} · Wishslip`}
       scrollRef={scrollRef}
     >
-      {!data || gone || badToken || lostKey ? (
+      {failed ? (
         loading ? (
-          <Loading label="Loading list" />
+          <Loading page label="Loading list" />
         ) : (
           <ErrorState
-            title={
-              gone ? 'This list is gone' : lostKey ? 'Edit key unreadable' : 'The list did not load'
-            }
+            page
+            title={errorTitle}
             message={
               gone
                 ? 'It was deleted or has expired. Check the link with the person who sent it.'
@@ -52,11 +59,7 @@ function ListScreen({ id }: { id: string }) {
             {gone ? <Button label="Remove from this device" onPress={forget} /> : null}
             {badToken ? <Button label="Remove edit link from this device" onPress={forget} /> : null}
             {lostKey ? (
-              <Button
-                kind="primary"
-                label="Open an edit link"
-                onPress={() => router.push('/settings')}
-              />
+              <Button kind="primary" label="Open an edit link" href="/settings" />
             ) : null}
           </ErrorState>
         )

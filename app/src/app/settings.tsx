@@ -9,9 +9,9 @@ import {
   Empty,
   ErrorState,
   Field,
+  hoverable,
   Loading,
   Notice,
-  pointer,
   Screen,
   styles,
   T,
@@ -35,8 +35,8 @@ export default function Settings() {
       <OpenEditLink />
       <EditLinks />
       <View>
-        <TextLink label="Privacy Policy" onPress={() => router.push('/legal/privacy')} />
-        <TextLink label="Terms of Service" onPress={() => router.push('/legal/terms')} />
+        <TextLink label="Privacy Policy" href="/legal/privacy" />
+        <TextLink label="Terms of Service" href="/legal/terms" />
       </View>
     </Screen>
   );
@@ -118,7 +118,11 @@ function Themes() {
             tabIndex={-1}
             accessible={false}
             onPress={() => toggle(theme, !data.includes(theme))}
-            style={[styles.row, pointer, { backgroundColor: colors.card }]}
+            {...hoverable}
+            style={({ pressed }) => [
+              styles.row,
+              { backgroundColor: colors.card, opacity: pressed ? 0.75 : 1 },
+            ]}
           >
             <ThemeMark theme={theme} />
             <T style={styles.grow}>{themeNames[theme]}</T>

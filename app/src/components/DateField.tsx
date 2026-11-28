@@ -1,8 +1,9 @@
-import { createElement } from 'react';
+import { createElement, useId } from 'react';
 import { Platform, View } from 'react-native';
 
 import { useTheme } from './theming';
-import { Field, T } from './ui';
+import { Field, Label, T } from './ui';
+import { formatDate } from '@/lib/wishes';
 
 type Props = {
   value: string;
@@ -18,6 +19,7 @@ export const INCOMPLETE_DATE = 'incomplete';
 /** Browsers have a date picker built in. Phones get a plain text field. */
 export function DateField({ value, onChange, min, max }: Props) {
   const { colors } = useTheme();
+  const id = useId();
   if (Platform.OS !== 'web') {
     return (
       <Field
@@ -31,17 +33,17 @@ export function DateField({ value, onChange, min, max }: Props) {
       />
     );
   }
+  const hintId = `${id}hint`;
   type Input = { value: string; validity: { badInput: boolean } };
   const report = (input: Input) =>
     onChange(input.validity.badInput ? INCOMPLETE_DATE : input.value);
   return (
     <View style={{ gap: 4 }}>
-      <T variant="small" muted>
-        Date (optional)
-      </T>
+      <Label htmlFor={id}>Date (optional)</Label>
       {createElement('input', {
+        id,
         type: 'date',
-        'aria-label': 'Date (optional)',
+        'aria-describedby': hintId,
         // Uncontrolled, so React never wipes the parts already typed.
         defaultValue: value === INCOMPLETE_DATE ? '' : value,
         min,
@@ -51,13 +53,17 @@ export function DateField({ value, onChange, min, max }: Props) {
         style: {
           minHeight: 44,
           padding: '0 12px',
-          border: `1px solid ${colors.muted}`,
+          border: `1px solid ${colors.control}`,
           borderRadius: 10,
           background: colors.card,
           color: colors.ink,
           font: '16px HankenGrotesk_400Regular, sans-serif',
         },
       })}
+      {/* The browser input shows its own date format, so the hint gives only the range. */}
+      <T variant="small" muted id={hintId}>
+        Pick a date from {formatDate(min)} to {formatDate(max)}.
+      </T>
     </View>
   );
 }
