@@ -47,7 +47,7 @@ interface Item {
 }
 ```
 
-Claim visibility: `claim` is `null` in owner-authenticated responses unless `kind === "occasion"` and `eventDate` is before today (UTC). Viewer responses always include it.
+Claim visibility: `claim` is `null` in owner-authenticated responses unless the list is `ended` (see the eventDate rule under Errors). Viewer responses always include it.
 
 Ordering: starred wishes first, then `position` ascending.
 
@@ -55,12 +55,12 @@ Ordering: starred wishes first, then `position` ascending.
 
 | Method + path | Auth | Body | Returns |
 |---|---|---|---|
-| `POST /api/lists` | `X-Owner-Key` | `{ kind, title, ownerName?, occasion?, theme, eventDate? }` | `201 { list, editToken }`. Only one `main` list per owner key: a second returns `409`. |
+| `POST /api/lists` | `X-Owner-Key` | `{ kind, title, ownerName?, occasion?, theme, eventDate? }` | `201 { list, editToken }`. Only one `main` list per owner key: a second returns `409`. Exception: a main list the server created (cron auto-move) has no edit token yet; the next `POST` of `kind: "main"` with that owner key adopts it and returns `201 { list, editToken }` for the existing list, ignoring the body fields. |
 | `GET /api/lists/:id` | optional Bearer | | `{ list, items, role: "owner" \| "viewer" }`. Owner GET bumps `lastActiveAt`. |
 | `PATCH /api/lists/:id` | Bearer | any of `title, ownerName, occasion, theme, eventDate` | `{ list }` |
 | `DELETE /api/lists/:id` | Bearer | | `204` |
 | `POST /api/lists/:id/keep` | Bearer | | Ended occasion list becomes ongoing: `eventDate = null`, `ended = false`. `{ list }` |
-| `POST /api/lists/:id/move-to-main` | Bearer + `X-Owner-Key` | | Moves unclaimed wishes to the owner key's main list (created if missing, title "My wishlist"), deletes this list. `{ mainListId, moved }`. If the main list was created, also returns `mainEditToken`. |
+| `POST /api/lists/:id/move-to-main` | Bearer + `X-Owner-Key` | | `409` unless the list is ended (prevents learning claims early). Moves unclaimed wishes to the owner key's main list (created if missing, title "My wishlist"), deletes this list. `{ mainListId, moved }`. If the main list was created, also returns `mainEditToken`. |
 | `POST /api/lists/:id/items` | Bearer | `{ url?, title, imageUrl?, siteName?, siteIcon?, price?, note?, starred? }` | `201 { item }` appended last |
 | `PATCH /api/lists/:id/items/:itemId` | Bearer | any Item editable field | `{ item }` |
 | `DELETE /api/lists/:id/items/:itemId` | Bearer | | `204` |
@@ -69,7 +69,11 @@ Ordering: starred wishes first, then `position` ascending.
 | `DELETE /api/lists/:id/items/:itemId/claim` | `X-Claim-Token` | | `204`, `403` if the token does not match |
 | `POST /api/unfurl` | none | `{ url }` | `{ title, imageUrl, siteName, siteIcon, price }` (any field may be null). Never throws on shop failure: returns nulls plus `siteIcon` from `/favicon.ico` when reachable. |
 
-Errors: `{ error: { code, message } }` with codes `bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `gone` (expired list).
+Errors: `{ error: { code, message } }` with codes `bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `gone` (expired list, before the daily job removes it), `internal` (500).
+
+`eventDate` must be yesterday (UTC) or later on create and update; resending the stored value is a no-op. A list is `ended`, and claims are revealed to the owner, once `eventDate` is earlier than yesterday (UTC), meaning the date is over in every timezone. An ended list's `eventDate` cannot change (`409`); it only takes keep, move-to-main, or delete. When any wish on the list is claimed, a new `eventDate` must be tomorrow (UTC) or later, so backdating cannot trigger an early reveal. Clearing it to `null` is allowed and never reveals.
+
+CORS: allowed only for `http://localhost:<port>` and `http://127.0.0.1:<port>` (local Expo web dev).
 
 ## Unfurl rules
 
@@ -81,7 +85,9 @@ Errors: `{ error: { code, message } }` with codes `bad_request`, `unauthorized`,
 
 `GET /l/:id` returns the web app's `index.html` with these tags injected: `og:title` = "`<ownerName>`'s `<title>`" (or just the title), `og:description` = "See the wish list on Wishslip", no `og:image`, plus `<meta name="robots" content="noindex">`. Every response also sends `X-Robots-Tag: noindex`.
 
-## Rate limits (Workers Rate Limiting binding, per IP)
+## Rate limits (per IP)
+
+Hourly limits use fixed-window counters in D1 keyed by hashed IP (the Workers Rate Limiting binding only supports 10s or 60s periods). The per-minute limit uses the binding.
 
 - `POST /api/lists`: 20 per hour.
 - `POST /api/unfurl`: 60 per hour.
@@ -90,9 +96,9 @@ Errors: `{ error: { code, message } }` with codes `bad_request`, `unauthorized`,
 
 ## Scheduled job (daily cron)
 
-1. Occasion lists past `eventDate` get `ended = true`.
+1. `ended` is computed on read (eventDate earlier than yesterday UTC); the job does not store it.
 2. Ended lists past `eventDate + 30 days`: move unclaimed wishes to the owner key's main list (create if missing), delete the occasion list.
 3. Lists with no `eventDate` and `lastActiveAt` older than 2 years: delete.
-4. Purge unfurl cache rows older than 24h.
+4. Purge unfurl cache rows older than 24h and rate-limit counters from past windows.
 
 `expiresAt` reports the next action time: `eventDate + 30d` for occasion lists with a date, `lastActiveAt + 2y` otherwise.
