@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
-import { Button, Choices, Field, Notice, styles, T } from './ui';
+import { Button, Choices, Field, Notice, styles } from './ui';
 import { WishPicture } from './WishCard';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { webOrigin } from '@/lib/links';
-import { createLookup, filledIn, relinked, startDraft, typed } from '@/lib/lookup';
+import { createLookup, filledIn, lookupProblem, relinked, startDraft, typed } from '@/lib/lookup';
 import type { Field as DraftField } from '@/lib/lookup';
 import type { Item, ItemInput } from '@/lib/types';
 import { isEditLink, toHttpUrl } from '@/lib/wishes';
@@ -65,9 +65,7 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
     if (!result) return;
     if ('found' in result) {
       setDraft((d) => filledIn(d, result.found));
-      if (!result.found.title) {
-        setMessage('The shop did not share the details. Fill them in below.');
-      }
+      setMessage(lookupProblem(result.found));
       return;
     }
     filled.current = '';
@@ -108,13 +106,8 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
         starred,
       });
     } catch (error) {
-      const full =
-        error instanceof ApiError && error.code === 'conflict' && /full/i.test(error.message);
-      setSaveError(
-        full
-          ? 'This list is full. Delete a wish before adding another.'
-          : `The wish was not saved. ${errorMessage(error)}`,
-      );
+      const verb = initial?.id ? 'saved' : 'added';
+      setSaveError(`The wish was not ${verb}. ${errorMessage(error)}`);
     } finally {
       setSaving(false);
     }
@@ -143,7 +136,8 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
         filled.current = '';
         fill(url);
       }} disabled={!url.trim()} />
-      <Notice text={message} />
+      {/* One live region by the link, for the progress and then the result. */}
+      <Notice text={filling ? 'Reading the shop page…' : message} />
       <Field label="Title" value={title} onChangeText={set('title')} maxLength={200} />
       <Field label="Price" value={price} onChangeText={set('price')} placeholder="As the shop shows it" maxLength={100} />
       <View style={{ width: 160 }}>
@@ -187,7 +181,6 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
       <View style={styles.section}>
         <Notice text={saveError} />
         <Button kind="primary" label={submitLabel} busy={saving} disabled={filling || blocked} onPress={submit} />
-        {filling ? <T variant="small" muted>Reading the shop page…</T> : null}
       </View>
     </View>
   );

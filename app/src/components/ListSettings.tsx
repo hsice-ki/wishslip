@@ -4,7 +4,7 @@ import { View } from 'react-native';
 
 import { DateField } from './DateField';
 import { Button, Choices, ConfirmButton, Field, Notice, Sheet, styles, T } from './ui';
-import { api, ApiError, errorMessage } from '@/lib/api';
+import { api, ApiError, DATE_INCOMPLETE, errorMessage } from '@/lib/api';
 import type { ListPatch } from '@/lib/api';
 import { deleteList } from '@/lib/owner';
 import { storage } from '@/lib/storage';
@@ -44,9 +44,7 @@ export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) 
 
   async function save() {
     if (!title.trim()) return setMessage('Give the list a title.');
-    if (date && !isRealDate(date)) {
-      return setDateError('Enter the full date as year-month-day, like 2027-03-14.');
-    }
+    if (date && !isRealDate(date)) return setDateError(DATE_INCOMPLETE);
     const changes: ListPatch = listChanges(list, {
       title: title.trim(),
       ownerName,
@@ -62,14 +60,15 @@ export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) 
       onSaved((await api.updateList(list.id, token, changes)).list);
     } catch (error) {
       setBusy(false);
-      // The server owns the date rules, so its wording goes beside the date.
-      const aboutDate =
-        'eventDate' in changes &&
-        error instanceof ApiError &&
-        (error.code === 'bad_request' || error.code === 'conflict');
-      if (!aboutDate) return setMessage(`The list was not saved. ${errorMessage(error)}`);
-      setDateError(error.message);
-      if (error.code === 'conflict') onStale();
+      // The server owns the date rules, so a refused date is explained beside the field.
+      const ended =
+        'eventDate' in changes && error instanceof ApiError && error.code === 'conflict';
+      if (ended || (error instanceof ApiError && error.field === 'eventDate')) {
+        setDateError(errorMessage(error));
+      } else {
+        setMessage(`Your changes were not saved. ${errorMessage(error)}`);
+      }
+      if (ended) onStale();
     }
   }
 

@@ -3,7 +3,14 @@ import { flash, takeFlash } from '@/lib/flash';
 import { editLink, shareLink } from '@/lib/links';
 import { createLoader } from '@/lib/loader';
 import type { LoadState } from '@/lib/loader';
-import { createLookup, filledIn, relinked, startDraft, typed } from '@/lib/lookup';
+import {
+  createLookup,
+  filledIn,
+  lookupProblem,
+  relinked,
+  startDraft,
+  typed,
+} from '@/lib/lookup';
 import { queued, settled } from '@/lib/queue';
 import { editRoute, routeToken, shareRoute } from '@/lib/share';
 import type { Unfurl } from '@/lib/types';
@@ -78,7 +85,7 @@ describe('flash messages', () => {
   it('shows once, for the right list', () => {
     flash('a', 'Wish added');
     expect(takeFlash('b')).toBeNull();
-    expect(takeFlash('a')).toBe('Wish added');
+    expect(takeFlash('a')).toEqual({ text: 'Wish added' });
     expect(takeFlash('a')).toBeNull();
   });
 });
@@ -93,6 +100,16 @@ const found = (over: Partial<Unfurl> = {}): Unfurl => ({
 });
 
 describe('wish lookup', () => {
+  it('tells a page that would not open from one without details', () => {
+    expect(lookupProblem(found({ title: 'Mug' }))).toBeNull();
+    expect(lookupProblem(found())).toContain('Check the link');
+    const iconOnly = found({ siteIcon: 'https://shop.test/i.ico' });
+    expect(lookupProblem(iconOnly)).toContain('Check the link');
+    expect(lookupProblem(found({ price: '$9' }))).toBe(
+      'The shop did not share the details. Fill them in below.',
+    );
+  });
+
   it('fills empty fields and keeps typed ones', () => {
     let draft = typed(startDraft({}), 'title', "Mum's mug, size L");
     draft = relinked(draft, 'https://shop.test/a');

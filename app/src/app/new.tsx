@@ -6,7 +6,7 @@ import { DateField } from '@/components/DateField';
 import { ThemeProvider } from '@/components/theming';
 import { ThemeMark } from '@/components/ThemeMark';
 import { Button, Choices, ErrorState, Field, Loading, Notice, Screen, styles, T } from '@/components/ui';
-import { ApiError, errorMessage } from '@/lib/api';
+import { ApiError, DATE_INCOMPLETE, DATE_PAST, DATE_TOO_LATE, errorMessage } from '@/lib/api';
 import { flash } from '@/lib/flash';
 import { createList, MAIN_ELSEWHERE } from '@/lib/owner';
 import { storage } from '@/lib/storage';
@@ -65,17 +65,17 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
   }
 
   async function submit() {
-    if (!title.trim()) return setMessage('Give the list a title.');
-    if (kind === 'occasion' && date) {
-      if (!isRealDate(date)) return setMessage('Write the date as year-month-day, like 2027-03-14.');
-      if (date < localToday()) return setMessage('Pick a date that has not passed.');
-      if (date > latestDate()) return setMessage('Pick a date within the next 5 years.');
-    }
-    setBusy(true);
     setMessage(null);
     setDateError(null);
+    if (!title.trim()) return setMessage('Give the list a title.');
+    if (kind === 'occasion' && date) {
+      if (!isRealDate(date)) return setDateError(DATE_INCOMPLETE);
+      if (date < localToday()) return setDateError(DATE_PAST);
+      if (date > latestDate()) return setDateError(DATE_TOO_LATE);
+    }
+    setBusy(true);
     try {
-      const { openId, message: done } = await createList({
+      const { openId, saved, message: done } = await createList({
         kind,
         title: title.trim(),
         theme,
@@ -83,13 +83,12 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
       });
       // Going elsewhere while this ran wins over opening the new list.
       if (!navigation.isFocused()) return;
-      flash(openId!, done);
+      flash(openId!, done, !saved);
       router.replace({ pathname: '/l/[id]', params: { id: openId! } });
     } catch (error) {
       setBusy(false);
-      // The server words its own date rules, so show that text beside the date.
-      if (error instanceof ApiError && error.code === 'bad_request' && /date/i.test(error.message)) {
-        return setDateError(error.message);
+      if (error instanceof ApiError && error.field === 'eventDate') {
+        return setDateError(errorMessage(error));
       }
       setMessage(
         error instanceof ApiError && error.code === 'conflict' && kind === 'main'
@@ -134,7 +133,15 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
         maxLength={80}
       />
       {kind === 'occasion' ? (
-        <DateField value={date} onChange={setDate} min={localToday()} max={latestDate()} />
+        <DateField
+          value={date}
+          onChange={(value) => {
+            setDate(value);
+            setDateError(null);
+          }}
+          min={localToday()}
+          max={latestDate()}
+        />
       ) : null}
       {kind === 'occasion' ? <Notice text={dateError} /> : null}
       <Choices

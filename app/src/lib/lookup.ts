@@ -69,6 +69,16 @@ export function filledIn(draft: Draft, found: Unfurl): Draft {
   return { ...draft, values, auto };
 }
 
+/** What to say about an answer without a title, or null when there is one. */
+export function lookupProblem({ title, imageUrl, price, siteName }: Unfurl): string | null {
+  if (title) return null;
+  if (imageUrl || price || siteName) {
+    return 'The shop did not share the details. Fill them in below.';
+  }
+  // shortcut: a bare page looks the same as a failed one; have the API report reach if that matters.
+  return 'Wishslip could not open that page. Check the link, or fill in the details below.';
+}
+
 /** Resolves null for an answer that a newer lookup or a changed link has overtaken. */
 export function createLookup(unfurl: (url: string) => Promise<Unfurl>) {
   let current = '';

@@ -1,4 +1,4 @@
-import { api, ApiError, errorMessage } from '@/lib/api';
+import { api, ApiError, DATE_PAST, DATE_TOO_LATE, errorMessage } from '@/lib/api';
 
 const reply = (status: number, body?: unknown) =>
   ({
@@ -79,5 +79,67 @@ describe('api client', () => {
     await expect(api.getList('L')).rejects.toMatchObject({ code: 'unknown' });
     fetchMock.mockRejectedValueOnce(new TypeError('offline'));
     await expect(api.getList('L')).rejects.toMatchObject({ code: 'network', status: 0 });
+  });
+});
+
+describe('error messages', () => {
+  // Local noon, so "today" is the same day in whatever zone the test runs.
+  beforeEach(() => jest.useFakeTimers({ now: new Date(2026, 10, 28, 12) }));
+  afterEach(() => jest.useRealTimers());
+
+  const said = (message: string, code: ApiError['code'] = 'bad_request') =>
+    errorMessage(new ApiError(code, 400, message));
+
+  it.each([
+    ['eventDate must be 2026-11-27 or later', DATE_PAST],
+    ['eventDate must be 2026-11-28 or later', DATE_PAST],
+    ['eventDate must be 2026-11-29 or later', 'Pick tomorrow or a later date.'],
+    ['eventDate must be 2026-12-05 or later', 'Pick December 5, 2026 or a later date.'],
+    ['eventDate must be 2031-11-28 or earlier', DATE_TOO_LATE],
+    ['title must be 1 to 80 characters', 'The title needs 1 to 80 characters.'],
+    [
+      'siteName must be a string of at most 200 characters',
+      'Keep the shop name to 200 characters or fewer.',
+    ],
+    ['imageUrl must be an http or https URL', 'The picture link must start with http or https.'],
+    ['url must be at most 2048 characters once encoded', 'The link is too long. Use a shorter one.'],
+    [
+      'An edit link cannot be used as a wish link',
+      'That is an edit link, so it cannot go on a wish.',
+    ],
+  ])('words "%s" plainly', (raw, plain) => expect(said(raw)).toBe(plain));
+
+  it('words the conflicts a person can fix', () => {
+    expect(said('This list is full', 'conflict')).toBe(
+      'This list is full. Delete a wish before adding another.',
+    );
+    expect(said('This list has ended: keep it, move its wishes or delete it', 'conflict')).toBe(
+      'This list has ended. Choose what happens to it first.',
+    );
+  });
+
+  it('never shows server text it does not know', () => {
+    const unknown = [
+      'itemIds must list every wish exactly once',
+      'theme must be one of a, b',
+      'SQL oops',
+    ];
+    for (const raw of unknown) {
+      expect(said(raw)).toBe(
+        'The server did not accept those details. Check the fields and try again.',
+      );
+    }
+  });
+
+  it('says a rejected edit key no longer matches, and what to do', () => {
+    expect(said('This edit token does not match', 'forbidden')).toMatch(
+      /no longer matches this list\. Open the current edit link/,
+    );
+  });
+
+  it('names the refused field', () => {
+    const date = 'eventDate must be a real date as YYYY-MM-DD';
+    expect(new ApiError('bad_request', 400, date).field).toBe('eventDate');
+    expect(new ApiError('conflict', 409, 'This list is full').field).toBeUndefined();
   });
 });

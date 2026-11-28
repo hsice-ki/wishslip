@@ -25,7 +25,7 @@ export function DateField({ value, onChange, min, max }: Props) {
       <Field
         label="Date (optional)"
         placeholder="2027-03-14"
-        hint={`Year-month-day, from ${min} to ${max}`}
+        hint={`Year-month-day, from ${formatDate(min)} to ${formatDate(max)}`}
         value={value}
         onChangeText={onChange}
         maxLength={10}

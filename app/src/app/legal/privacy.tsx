@@ -16,7 +16,7 @@ const sections: LegalSection[] = [
   {
     heading: 'What stays on your device',
     body: [
-      'Your owner key, edit links, claim keys, saved lists from friends, first name and theme choices. On the web they are kept in your browser. Clearing browser data removes them.',
+      'Your owner key, edit links, claim keys, the names of your lists, saved lists from friends, first name and theme choices. On the web they are kept in your browser. Clearing browser data removes them.',
     ],
   },
   {

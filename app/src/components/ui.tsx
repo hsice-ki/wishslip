@@ -13,6 +13,7 @@ import {
 } from 'react';
 import type { ComponentRef, ReactNode, Ref, RefObject } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   KeyboardAvoidingView,
   Modal,
@@ -37,10 +38,13 @@ import type { AnimatedRef } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemeProvider, themeData, useTheme } from './theming';
+import type { Note } from '@/lib/flash';
 import { openShop } from '@/lib/links';
 import type { Theme } from '@/lib/types';
 
 const web = Platform.OS === 'web';
+/** Height kept clear under a screen's content for a toast of a few lines. */
+const TOAST_ROOM = 128;
 /** Props only the DOM understands, left off native views. */
 const onWeb = (props: object) => (web ? props : {});
 const focus = (node: unknown, options?: FocusOptions) => {
@@ -123,7 +127,8 @@ function Anchor({
 
 type ButtonProps = Omit<TapProps, 'style' | 'children'> & {
   label: string;
-  kind?: 'primary' | 'secondary' | 'quiet';
+  /** `danger` is for actions that delete. */
+  kind?: 'primary' | 'secondary' | 'quiet' | 'danger';
   busy?: boolean;
   style?: StyleProp<ViewStyle>;
 };
@@ -131,7 +136,8 @@ type ButtonProps = Omit<TapProps, 'style' | 'children'> & {
 export function Button({ label, kind = 'secondary', busy, disabled, style, ...props }: ButtonProps) {
   const { colors } = useTheme();
   const off = !!disabled || !!busy;
-  const color = kind === 'primary' ? colors.onAccent : colors.ink;
+  const color =
+    kind === 'primary' ? colors.onAccent : kind === 'danger' ? colors.danger : colors.ink;
   return (
     <Tap
       accessibilityRole="button"
@@ -145,6 +151,8 @@ export function Button({ label, kind = 'secondary', busy, disabled, style, ...pr
         styles.button,
         kind === 'primary' && { backgroundColor: colors.accent },
         kind === 'secondary' && { borderWidth: 1, borderColor: colors.control },
+        // The heavier edge keeps delete buttons apart without relying on colour.
+        kind === 'danger' && { borderWidth: 2, borderColor: colors.danger },
         { opacity: off ? 0.5 : pressed ? 0.75 : 1 },
         style,
       ]}
@@ -194,6 +202,7 @@ export function ConfirmButton({
       <Button
         key="ask"
         ref={target}
+        kind="danger"
         label={label}
         disabled={disabled}
         onPress={() => swap(true)}
@@ -205,7 +214,13 @@ export function ConfirmButton({
       <T>{question}</T>
       {children}
       <View style={styles.wrap}>
-        <Button label={confirmLabel} busy={busy} disabled={disabled} onPress={onConfirm} />
+        <Button
+          kind="danger"
+          label={confirmLabel}
+          busy={busy}
+          disabled={disabled}
+          onPress={onConfirm}
+        />
         <Button
           ref={target}
           kind="quiet"
@@ -352,7 +367,7 @@ export function backLink(): Pick<TapProps, 'href' | 'replace' | 'onPress'> {
   };
 }
 
-/** The screen's <main>, so a sheet can hand focus back to it. */
+/** The screen's <main>, so a sheet or toast can hand focus back to it. */
 const MainContext = createContext<RefObject<ComponentRef<typeof View> | null> | null>(null);
 
 type ScreenProps = {
@@ -361,6 +376,8 @@ type ScreenProps = {
   back?: boolean;
   children: ReactNode;
   scrollRef?: AnimatedRef<Animated.ScrollView>;
+  /** `Toast`s, laid over the bottom of the screen. */
+  toast?: ReactNode;
 };
 
 export function Screen(props: ScreenProps) {
@@ -371,7 +388,7 @@ export function Screen(props: ScreenProps) {
   );
 }
 
-function ScreenBody({ documentTitle, back = true, children, scrollRef }: ScreenProps) {
+function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: ScreenProps) {
   const { theme, colors } = useTheme();
   const main = useRef<ComponentRef<typeof View>>(null);
   // Stack options do not reach document.title.
@@ -387,27 +404,39 @@ function ScreenBody({ documentTitle, back = true, children, scrollRef }: ScreenP
         style={styles.fill}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <Animated.ScrollView
-          ref={scrollRef}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.content}
-        >
-          {back ? (
-            <Header>
-              <Tap
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-                {...backLink()}
-                style={styles.back}
-              >
-                <T>‹ Back</T>
-              </Tap>
-            </Header>
+        <View style={styles.fill}>
+          <Animated.ScrollView
+            ref={scrollRef}
+            keyboardShouldPersistTaps="handled"
+            // Browsers then scroll a focused control clear of the toast.
+            style={toast ? (onWeb({ scrollPaddingBottom: TOAST_ROOM }) as ViewStyle) : undefined}
+            // Room at the end, so the last controls can be scrolled above a toast.
+            contentContainerStyle={[styles.content, !!toast && { paddingBottom: TOAST_ROOM }]}
+          >
+            {back ? (
+              <Header>
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel="Back"
+                  {...backLink()}
+                  style={styles.back}
+                >
+                  <T>‹ Back</T>
+                </Tap>
+              </Header>
+            ) : null}
+            <View ref={main} {...onWeb({ role: 'main' })} style={styles.main}>
+              <MainContext.Provider value={main}>{children}</MainContext.Provider>
+            </View>
+          </Animated.ScrollView>
+          {toast ? (
+            <View style={styles.dock}>
+              <View style={styles.dockColumn}>
+                <MainContext.Provider value={main}>{toast}</MainContext.Provider>
+              </View>
+            </View>
           ) : null}
-          <View ref={main} {...onWeb({ role: 'main' })} style={styles.main}>
-            <MainContext.Provider value={main}>{children}</MainContext.Provider>
-          </View>
-        </Animated.ScrollView>
+        </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -500,20 +529,124 @@ export function Sheet({
   );
 }
 
-function restoreFocus(opener: HTMLElement | null, page: HTMLElement | null | undefined) {
+function restoreFocus(
+  opener: HTMLElement | null,
+  page: HTMLElement | null | undefined,
+  options?: FocusOptions,
+) {
   // Another sheet opened in the meantime and owns focus.
   if (document.querySelector('[role="dialog"]')) return;
   if (opener?.isConnected && opener !== document.body && !opener.matches(':disabled')) {
-    return opener.focus();
+    return opener.focus(options);
   }
   // The opener is gone, or the sheet opened by itself: start again at the page heading.
   const title = page?.querySelector('h1');
   title?.setAttribute('tabindex', '-1');
-  title?.focus();
+  // Safari does not focus a tapped button, so a missing opener must not scroll the page away.
+  title?.focus(options ?? { preventScroll: opener === document.body });
 }
 
+// iOS has no live regions, so it needs the message spoken.
+function useAnnounce(message: string | Note | null) {
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !message) return;
+    AccessibilityInfo.announceForAccessibility(
+      typeof message === 'string' ? message : message.text,
+    );
+  }, [message]);
+}
+
+/** Long enough to notice the message and read it slowly. */
+export const readingTime = (text: string) => 5000 + 60 * text.length;
+
+type FocusMove = { currentTarget: Node; relatedTarget: HTMLElement | null };
+
+/** A status message for `Screen`'s `toast`: laid over the page, with no motion to reduce. */
+export function Toast({
+  note,
+  onDismiss,
+  children,
+}: {
+  note: Note | null;
+  onDismiss: () => void;
+  /** An action beside Dismiss. */
+  children?: ReactNode;
+}) {
+  const { colors } = useTheme();
+  const main = useContext(MainContext);
+  // Held per note, so a pointer left resting on the spot does not hold the next one.
+  const [hovered, setHovered] = useState<Note | null>(null);
+  const [focused, setFocused] = useState<Note | null>(null);
+  const held = hovered === note || focused === note;
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  const within = useRef(false);
+  const from = useRef<HTMLElement | null>(null);
+  useAnnounce(note);
+
+  useEffect(() => {
+    if (!note || note.keep || held) return;
+    const timer = setTimeout(() => dismiss.current(), readingTime(note.text));
+    return () => clearTimeout(timer);
+  }, [note, held]);
+
+  // The focused button leaves with the message, which would drop focus to the page.
+  useLayoutEffect(() => {
+    if (note || !within.current) return;
+    within.current = false;
+    const page = main?.current as unknown as HTMLElement | null | undefined;
+    setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      restoreFocus(from.current, page, { preventScroll: true });
+    });
+  }, [main, note]);
+
+  const watch = onWeb({
+    onPointerEnter: () => setHovered(note),
+    onPointerLeave: () => setHovered(null),
+    onFocus: ({ currentTarget, relatedTarget }: FocusMove) => {
+      if (!currentTarget.contains(relatedTarget)) from.current = relatedTarget;
+      within.current = true;
+      setFocused(note);
+    },
+    onBlur: ({ currentTarget, relatedTarget }: FocusMove) => {
+      // No destination means the button was removed or the window lost focus.
+      if (relatedTarget && !currentTarget.contains(relatedTarget)) within.current = false;
+      setFocused(null);
+    },
+  });
+
+  return (
+    <View
+      {...watch}
+      style={
+        note
+          ? [styles.notice, styles.toast, { borderColor: colors.mark, backgroundColor: colors.card }]
+          : null
+      }
+    >
+      {/* Stays mounted so screen readers hear the text when it appears. */}
+      <View
+        aria-live="polite"
+        accessibilityLiveRegion="polite"
+        style={note ? styles.toastText : null}
+      >
+        {note ? <T>{note.text}</T> : null}
+      </View>
+      {note ? (
+        <View style={styles.toastActions}>
+          {children}
+          <Button kind="quiet" label="Dismiss" onPress={() => dismiss.current()} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** A message that belongs beside a field or a form, in the flow of the page. */
 export function Notice({ text, children }: { text: string | null; children?: ReactNode }) {
   const { colors } = useTheme();
+  useAnnounce(text);
   // The live region stays mounted so screen readers hear the text when it appears.
   return (
     <View aria-live="polite" accessibilityLiveRegion="polite">
@@ -650,6 +783,25 @@ export const styles = StyleSheet.create({
   },
   sheetContent: { padding: 16, paddingBottom: 32, gap: 16 },
   notice: { borderWidth: 1, borderRadius: 10, padding: 12, gap: 8 },
+  dock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    pointerEvents: 'box-none',
+  },
+  dockColumn: {
+    width: '100%',
+    maxWidth: 720,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+    gap: 8,
+    pointerEvents: 'box-none',
+  },
+  toast: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  toastText: { flexGrow: 1, flexShrink: 1, flexBasis: 200 },
+  toastActions: { flexDirection: 'row', gap: 8, marginLeft: 'auto' },
   state: { paddingVertical: 32, alignItems: 'center', gap: 12 },
   row: {
     minHeight: 56,
