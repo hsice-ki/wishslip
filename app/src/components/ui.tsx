@@ -43,7 +43,7 @@ import { openShop } from '@/lib/links';
 import type { Theme } from '@/lib/types';
 
 const web = Platform.OS === 'web';
-/** Height kept clear under a screen's content for a toast of a few lines. */
+/** Room always kept under content for a toast of a few lines, so one leaving moves nothing. */
 const TOAST_ROOM = 128;
 /** Props only the DOM understands, left off native views. */
 const onWeb = (props: object) => (web ? props : {});
@@ -402,6 +402,10 @@ function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: 
     setSheets((n) => n + 1);
     return () => setSheets((n) => n - 1);
   }, []);
+  const [docked, setDocked] = useState(0);
+  // A taller toast gets its own height, so the last row can still be scrolled clear of it.
+  // Both sit inside the safe area, which already covers the bottom inset.
+  const room = Math.max(TOAST_ROOM, docked + 16);
   // Stack options do not reach document.title.
   useFocusEffect(
     useCallback(() => {
@@ -420,9 +424,8 @@ function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: 
             ref={scrollRef}
             keyboardShouldPersistTaps="handled"
             // Browsers then scroll a focused control clear of the toast.
-            style={toast ? (onWeb({ scrollPaddingBottom: TOAST_ROOM }) as ViewStyle) : undefined}
-            // Room at the end, so the last controls can be scrolled above a toast.
-            contentContainerStyle={[styles.content, !!toast && { paddingBottom: TOAST_ROOM }]}
+            style={toast ? (onWeb({ scrollPaddingBottom: room }) as ViewStyle) : undefined}
+            contentContainerStyle={[styles.content, !!toast && { paddingBottom: room }]}
           >
             {back ? (
               <Header>
@@ -444,7 +447,10 @@ function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: 
           </Animated.ScrollView>
           {toast ? (
             <View style={styles.dock}>
-              <View style={styles.dockColumn}>
+              <View
+                style={styles.dockColumn}
+                onLayout={(event) => setDocked(event.nativeEvent.layout.height)}
+              >
                 <MainContext.Provider value={main}>
                   <Layer.Provider value={sheets ? 'covered' : 'screen'}>{toast}</Layer.Provider>
                 </MainContext.Provider>
