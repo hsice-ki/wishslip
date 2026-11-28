@@ -3,7 +3,7 @@ import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
-import { Button, ErrorState, goBack, Loading, Notice, Screen, styles, T } from '@/components/ui';
+import { backLink, Button, ErrorState, Loading, Notice, Screen, styles, T } from '@/components/ui';
 import { errorMessage } from '@/lib/api';
 import { flash } from '@/lib/flash';
 import { adoptList, checkEditLink, importMessage } from '@/lib/owner';
@@ -71,22 +71,24 @@ function Importer({ id, token }: { id: string; token: string | null }) {
   if (!token) {
     body = (
       <ErrorState
+        page
         title="This edit link is incomplete"
         message="The secret part after # is missing. Copy the whole edit link and open it again."
       >
-        <Button label="Go back" onPress={goBack} />
+        <Button label="Go back" {...backLink()} />
       </ErrorState>
     );
   } else if (!data) {
     body =
       error && !loading ? (
         <ErrorState
+          page
           title="The edit link did not open"
           message={importMessage(error)}
           onRetry={reload}
         />
       ) : (
-        <Loading label="Checking the edit link" />
+        <Loading page label="Checking the edit link" />
       );
   } else if (!added) {
     body = (
@@ -120,8 +122,15 @@ function Importer({ id, token }: { id: string; token: string | null }) {
   } else {
     body = (
       <View style={styles.section}>
+        <T variant="title">{data.list.title}</T>
         <Notice text={added.message} />
-        <Button kind="primary" label="Open list" onPress={() => open(added)} />
+        <Button
+          kind="primary"
+          label="Open list"
+          href={{ pathname: '/l/[id]', params: { id } }}
+          replace
+          onPress={() => flash(id, added.message)}
+        />
       </View>
     );
   }

@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { Pressable, View } from 'react-native';
+import type { Href } from 'expo-router';
+import { View } from 'react-native';
 
 import { ThemeMark } from '@/components/ThemeMark';
 import { useTheme } from '@/components/theming';
@@ -7,12 +7,13 @@ import {
   Button,
   Empty,
   ErrorState,
+  Header,
   Loading,
   Notice,
-  pointer,
   Screen,
   styles,
   T,
+  Tap,
 } from '@/components/ui';
 import { ApiError, errorMessage, isGone } from '@/lib/api';
 import { loadHome } from '@/lib/home';
@@ -35,10 +36,12 @@ function HomeBody() {
   const { data, error, loading, reload } = useLoad(loadHome);
 
   const header = (
-    <View style={styles.between}>
-      <T variant="title">Wishslip</T>
-      <Button label="Settings" onPress={() => router.push('/settings')} />
-    </View>
+    <Header>
+      <View style={styles.between}>
+        <T variant="title">Wishslip</T>
+        <Button label="Settings" href="/settings" />
+      </View>
+    </Header>
   );
 
   if (!data) {
@@ -108,7 +111,7 @@ function HomeBody() {
         ) : (
           occasions.map((o) => <OwnedRow key={o.id} owned={o} onRetry={reload} />)
         )}
-        <Button kind="primary" label="New list" onPress={() => router.push('/new')} />
+        <Button kind="primary" label="New list" href="/new" />
       </View>
       <View style={styles.section}>
         <T variant="heading">Friends&apos; lists</T>
@@ -120,7 +123,7 @@ function HomeBody() {
               key={friend.id}
               title={friend.title}
               label={`Open ${friend.title}`}
-              onPress={() => open(friend.id)}
+              href={listHref(friend.id)}
             />
           ))
         )}
@@ -129,10 +132,10 @@ function HomeBody() {
   );
 }
 
-const open = (id: string) => router.push({ pathname: '/l/[id]', params: { id } });
+const listHref = (id: string): Href => ({ pathname: '/l/[id]', params: { id } });
 
 function OpenEditLink() {
-  return <Button label="Open an edit link" onPress={() => router.push('/settings')} />;
+  return <Button label="Open an edit link" href="/settings" />;
 }
 
 function OwnedRow({
@@ -178,7 +181,7 @@ function OwnedRow({
       title={title ?? list.title}
       meta={meta.filter(Boolean).join(' · ')}
       label={`Open ${title ?? list.title}`}
-      onPress={() => open(id)}
+      href={listHref(id)}
     />
   );
 }
@@ -188,23 +191,22 @@ function Row({
   title,
   meta,
   label,
-  onPress,
+  href,
 }: {
   theme?: Theme;
   title: string;
   meta?: string;
   label: string;
-  onPress: () => void;
+  href: Href;
 }) {
   const { colors } = useTheme();
   return (
-    <Pressable
+    <Tap
       accessibilityRole="link"
       accessibilityLabel={meta ? `${label}. ${meta}` : label}
-      onPress={onPress}
+      href={href}
       style={({ pressed }) => [
         styles.row,
-        pointer,
         { backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 },
       ]}
     >
@@ -217,6 +219,6 @@ function Row({
           </T>
         ) : null}
       </View>
-    </Pressable>
+    </Tap>
   );
 }

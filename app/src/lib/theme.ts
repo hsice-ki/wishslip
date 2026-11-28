@@ -9,6 +9,8 @@ export const base = {
     ink: '#1E2629',
     muted: '#5A6468',
     line: '#D9DDDA',
+    control: '#788286',
+    hover: '#E4E7E4',
   },
   dark: {
     ground: '#15191B',
@@ -16,6 +18,8 @@ export const base = {
     ink: '#ECEFEE',
     muted: '#A3ADB1',
     line: '#323A3E',
+    control: '#737E83',
+    hover: '#2B3337',
   },
 };
 

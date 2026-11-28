@@ -1,8 +1,8 @@
-import { createElement } from 'react';
+import { createElement, useId } from 'react';
 import { Platform, View } from 'react-native';
 
 import { useTheme } from './theming';
-import { Field, T } from './ui';
+import { Field, Label } from './ui';
 
 type Props = {
   value: string;
@@ -18,6 +18,7 @@ export const INCOMPLETE_DATE = 'incomplete';
 /** Browsers have a date picker built in. Phones get a plain text field. */
 export function DateField({ value, onChange, min, max }: Props) {
   const { colors } = useTheme();
+  const id = useId();
   if (Platform.OS !== 'web') {
     return (
       <Field
@@ -36,12 +37,10 @@ export function DateField({ value, onChange, min, max }: Props) {
     onChange(input.validity.badInput ? INCOMPLETE_DATE : input.value);
   return (
     <View style={{ gap: 4 }}>
-      <T variant="small" muted>
-        Date (optional)
-      </T>
+      <Label htmlFor={id}>Date (optional)</Label>
       {createElement('input', {
+        id,
         type: 'date',
-        'aria-label': 'Date (optional)',
         // Uncontrolled, so React never wipes the parts already typed.
         defaultValue: value === INCOMPLETE_DATE ? '' : value,
         min,
@@ -51,7 +50,7 @@ export function DateField({ value, onChange, min, max }: Props) {
         style: {
           minHeight: 44,
           padding: '0 12px',
-          border: `1px solid ${colors.muted}`,
+          border: `1px solid ${colors.control}`,
           borderRadius: 10,
           background: colors.card,
           color: colors.ink,
