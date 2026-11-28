@@ -5,9 +5,21 @@ import { View } from 'react-native';
 import { DateField } from '@/components/DateField';
 import { ThemeProvider } from '@/components/theming';
 import { ThemeMark } from '@/components/ThemeMark';
-import { Button, Choices, ErrorState, Field, Loading, Notice, Screen, styles, T } from '@/components/ui';
+import {
+  Button,
+  Choices,
+  ErrorState,
+  Field,
+  Loading,
+  Notice,
+  Screen,
+  styles,
+  T,
+  useToast,
+} from '@/components/ui';
 import { ApiError, DATE_INCOMPLETE, DATE_PAST, DATE_TOO_LATE, errorMessage } from '@/lib/api';
 import { flash } from '@/lib/flash';
+import type { Say } from '@/lib/flash';
 import { createList, MAIN_ELSEWHERE } from '@/lib/owner';
 import { storage } from '@/lib/storage';
 import { defaultThemes, extraThemeOptions, occasionNames, themeNames } from '@/lib/theme';
@@ -17,17 +29,26 @@ import { isRealDate, latestDate, localToday } from '@/lib/wishes';
 
 export default function NewList() {
   const [theme, setTheme] = useState<Theme>('plain');
+  const { say, toast } = useToast();
   return (
-    <Screen theme={theme} documentTitle="New list · Wishslip">
+    <Screen theme={theme} documentTitle="New list · Wishslip" toast={toast}>
       <ThemeProvider value={theme}>
         <T variant="title">New list</T>
-        <Form theme={theme} setTheme={setTheme} />
+        <Form theme={theme} setTheme={setTheme} say={say} />
       </ThemeProvider>
     </Screen>
   );
 }
 
-function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => void }) {
+function Form({
+  theme,
+  setTheme,
+  say,
+}: {
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+  say: Say;
+}) {
   const navigation = useNavigation();
   const device = useLoad(async () => {
     const mainId = await storage.mainListId();
@@ -67,6 +88,7 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
   async function submit() {
     setMessage(null);
     setDateError(null);
+    say(null);
     if (!title.trim()) return setMessage('Give the list a title.');
     if (kind === 'occasion' && date) {
       if (!isRealDate(date)) return setDateError(DATE_INCOMPLETE);
@@ -90,10 +112,11 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
       if (error instanceof ApiError && error.field === 'eventDate') {
         return setDateError(errorMessage(error));
       }
-      setMessage(
+      say(
         error instanceof ApiError && error.code === 'conflict' && kind === 'main'
           ? `${MAIN_ELSEWHERE}.`
           : `The list was not created. ${errorMessage(error)}`,
+        true,
       );
     }
   }

@@ -1,14 +1,14 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAnimatedRef } from 'react-native-reanimated';
 import type Animated from 'react-native-reanimated';
 
 import { OwnerView } from '@/components/OwnerView';
-import { Button, ErrorState, Loading, Screen, Toast } from '@/components/ui';
+import { Button, ErrorState, Loading, Screen, Toast, useToast } from '@/components/ui';
 import { ViewerView } from '@/components/ViewerView';
 import { errorMessage, isGone, isRefused } from '@/lib/api';
 import { takeFlash } from '@/lib/flash';
-import type { Note, Say } from '@/lib/flash';
+import type { Note } from '@/lib/flash';
 import { forgetList, isEditKeyError, loadList } from '@/lib/owner';
 import { useLoad } from '@/lib/useLoad';
 
@@ -20,8 +20,7 @@ export default function ListRoute() {
 function ListScreen({ id }: { id: string }) {
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const { data, error, loading, reload, setData } = useLoad(() => loadList(id));
-  const [note, setNote] = useState<Note | null>(() => takeFlash(id));
-  const say = useCallback<Say>((text, keep) => setNote(text ? { text, keep } : null), []);
+  const { note, say } = useToast(() => takeFlash(id));
   // A failed refresh of a list already on screen.
   const stale = useMemo<Note | null>(
     () => (error ? { text: `Could not refresh. ${errorMessage(error)}`, keep: true } : null),

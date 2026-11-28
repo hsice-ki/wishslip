@@ -38,7 +38,7 @@ import type { AnimatedRef } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemeProvider, themeData, useTheme } from './theming';
-import type { Note } from '@/lib/flash';
+import type { Note, Say } from '@/lib/flash';
 import { openShop } from '@/lib/links';
 import type { Theme } from '@/lib/types';
 
@@ -370,6 +370,12 @@ export function backLink(): Pick<TapProps, 'href' | 'replace' | 'onPress'> {
 /** The screen's <main>, so a sheet or toast can hand focus back to it. */
 const MainContext = createContext<RefObject<ComponentRef<typeof View> | null> | null>(null);
 
+/** Lets an open sheet draw the screen's toast in its own layer, above the backdrop. */
+const SheetHost = createContext<{ toast: ReactNode; cover: () => () => void } | null>(null);
+
+/** Where a toast is drawn: on the screen, under an open sheet, or inside one. */
+const Layer = createContext<'screen' | 'covered' | 'sheet'>('screen');
+
 type ScreenProps = {
   theme?: Theme;
   documentTitle: string;
@@ -391,6 +397,11 @@ export function Screen(props: ScreenProps) {
 function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: ScreenProps) {
   const { theme, colors } = useTheme();
   const main = useRef<ComponentRef<typeof View>>(null);
+  const [sheets, setSheets] = useState(0);
+  const cover = useCallback(() => {
+    setSheets((n) => n + 1);
+    return () => setSheets((n) => n - 1);
+  }, []);
   // Stack options do not reach document.title.
   useFocusEffect(
     useCallback(() => {
@@ -426,13 +437,17 @@ function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: 
               </Header>
             ) : null}
             <View ref={main} {...onWeb({ role: 'main' })} style={styles.main}>
-              <MainContext.Provider value={main}>{children}</MainContext.Provider>
+              <MainContext.Provider value={main}>
+                <SheetHost.Provider value={{ toast, cover }}>{children}</SheetHost.Provider>
+              </MainContext.Provider>
             </View>
           </Animated.ScrollView>
           {toast ? (
             <View style={styles.dock}>
               <View style={styles.dockColumn}>
-                <MainContext.Provider value={main}>{toast}</MainContext.Provider>
+                <MainContext.Provider value={main}>
+                  <Layer.Provider value={sheets ? 'covered' : 'screen'}>{toast}</Layer.Provider>
+                </MainContext.Provider>
               </View>
             </View>
           ) : null}
@@ -456,6 +471,9 @@ export function Sheet({
   const heading = useRef<ComponentRef<typeof Text>>(null);
   const panel = useRef<ComponentRef<typeof View>>(null);
   const main = useContext(MainContext);
+  const host = useContext(SheetHost);
+  const cover = host?.cover;
+  useLayoutEffect(() => cover?.(), [cover]);
   // Read during the first render, before anything in the sheet takes focus.
   const [opener] = useState(() => (web ? (document.activeElement as HTMLElement | null) : null));
 
@@ -522,6 +540,14 @@ export function Sheet({
               </View>
               {children}
             </Animated.ScrollView>
+            {/* Inside the dialog, so it is above the backdrop and within the focus trap. */}
+            {host?.toast ? (
+              <SafeAreaView edges={['bottom']} style={styles.dock}>
+                <View style={styles.dockColumn}>
+                  <Layer.Provider value="sheet">{host.toast}</Layer.Provider>
+                </View>
+              </SafeAreaView>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
@@ -563,7 +589,7 @@ type FocusMove = { currentTarget: Node; relatedTarget: HTMLElement | null };
 
 /** A status message for `Screen`'s `toast`: laid over the page, with no motion to reduce. */
 export function Toast({
-  note,
+  note: latest,
   onDismiss,
   children,
 }: {
@@ -574,6 +600,10 @@ export function Toast({
 }) {
   const { colors } = useTheme();
   const main = useContext(MainContext);
+  const layer = useContext(Layer);
+  // A sheet leaves earlier messages to the screen, so it never opens with one over its buttons.
+  const [earlier] = useState(() => (layer === 'sheet' ? latest : null));
+  const note = layer === 'covered' || latest === earlier ? null : latest;
   // Held per note, so a pointer left resting on the spot does not hold the next one.
   const [hovered, setHovered] = useState<Note | null>(null);
   const [focused, setFocused] = useState<Note | null>(null);
@@ -641,6 +671,13 @@ export function Toast({
       ) : null}
     </View>
   );
+}
+
+/** One note at a time, and the toast that shows it, for `Screen`'s `toast`. */
+export function useToast(first?: () => Note | null) {
+  const [note, setNote] = useState<Note | null>(first ?? null);
+  const say = useCallback<Say>((text, keep) => setNote(text ? { text, keep } : null), []);
+  return { note, say, toast: <Toast note={note} onDismiss={() => say(null)} /> };
 }
 
 /** A message that belongs beside a field or a form, in the flow of the page. */

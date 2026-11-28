@@ -1,10 +1,20 @@
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { Button, Choices, ErrorState, Loading, Notice, Screen, T } from '@/components/ui';
+import {
+  Button,
+  Choices,
+  ErrorState,
+  Loading,
+  Screen,
+  T,
+  Toast,
+  useToast,
+} from '@/components/ui';
 import { WishForm } from '@/components/WishForm';
 import { api, errorMessage } from '@/lib/api';
 import { flash } from '@/lib/flash';
+import type { Note } from '@/lib/flash';
 import { loadAddChoices } from '@/lib/home';
 import { queued } from '@/lib/queue';
 import { storage } from '@/lib/storage';
@@ -24,6 +34,18 @@ function Add({ url, title }: { url: string; title: string }) {
   const [choice, setChoice] = useState<string | null>(null);
   const { data, error, loading, reload } = useLoad(loadAddChoices);
 
+  const { note, say, toast } = useToast();
+  // What this device or the load got wrong, until dismissed.
+  const warning = useMemo<Note | null>(() => {
+    const text = data?.unsaved
+      ? 'This device would not save your edit rights. Open your wishlist and copy the edit link now.'
+      : data?.problem
+        ? `Some lists did not load. ${errorMessage(data.problem)}`
+        : null;
+    return text ? { text, keep: true } : null;
+  }, [data]);
+  const [dismissed, setDismissed] = useState<Note | null>(null);
+
   const listId = choice ?? data?.preselected ?? null;
   // A main wishlist that failed to load still counts, so another one keeps its label.
   const missing = data?.mainId && !data.preselected ? 1 : 0;
@@ -42,6 +64,17 @@ function Add({ url, title }: { url: string; title: string }) {
     <Screen
       theme={data?.lists.find((l) => l.id === listId)?.theme}
       documentTitle="Add a wish · Wishslip"
+      toast={
+        <>
+          {toast}
+          <Toast
+            note={note || warning === dismissed ? null : warning}
+            onDismiss={() => setDismissed(warning)}
+          >
+            {data?.problem ? <Button label="Try again" onPress={reload} /> : null}
+          </Toast>
+        </>
+      }
     >
       <T variant="title">Add a wish</T>
       {!data ? (
@@ -52,17 +85,6 @@ function Add({ url, title }: { url: string; title: string }) {
         )
       ) : (
         <>
-          <Notice
-            text={
-              data.unsaved
-                ? 'This device would not save your edit rights. Open your wishlist and copy the edit link now.'
-                : data.problem
-                  ? `Some lists did not load. ${errorMessage(data.problem)}`
-                  : null
-            }
-          >
-            {data.problem ? <Button label="Try again" onPress={reload} /> : null}
-          </Notice>
           <Choices
             label="Add to"
             value={listId ?? ''}
@@ -78,6 +100,7 @@ function Add({ url, title }: { url: string; title: string }) {
             submitLabel="Add a wish"
             onSubmit={submit}
             blocked={!listId}
+            say={say}
           />
         </>
       )}

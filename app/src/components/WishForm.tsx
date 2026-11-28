@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { Button, Choices, Field, Notice, styles } from './ui';
 import { WishPicture } from './WishCard';
 import { api, ApiError, errorMessage } from '@/lib/api';
+import type { Say } from '@/lib/flash';
 import { webOrigin } from '@/lib/links';
 import { createLookup, filledIn, lookupProblem, relinked, startDraft, typed } from '@/lib/lookup';
 import type { Field as DraftField } from '@/lib/lookup';
@@ -20,9 +21,11 @@ type Props = {
   blocked?: boolean;
   /** Throws to keep the form open with an error. */
   onSubmit: (input: ItemInput) => Promise<void>;
+  /** A full screen shows a failed save as a toast. Without it the error sits by the button. */
+  say?: Say;
 };
 
-export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
+export function WishForm({ initial, submitLabel, onSubmit, blocked, say }: Props) {
   const [url, setUrl] = useState(initial?.url ?? '');
   const [draft, setDraft] = useState(() => startDraft(initial ?? {}));
   const { title, imageUrl, price, siteName, siteIcon } = draft.values;
@@ -94,6 +97,7 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
     if (!title.trim()) return setSaveError('Give the wish a title.');
     setSaving(true);
     setSaveError(null);
+    say?.(null);
     try {
       await onSubmit({
         url: link,
@@ -107,7 +111,9 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
       });
     } catch (error) {
       const verb = initial?.id ? 'saved' : 'added';
-      setSaveError(`The wish was not ${verb}. ${errorMessage(error)}`);
+      const failed = `The wish was not ${verb}. ${errorMessage(error)}`;
+      if (say) say(failed, true);
+      else setSaveError(failed);
     } finally {
       setSaving(false);
     }
