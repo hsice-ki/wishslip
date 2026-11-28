@@ -2,7 +2,8 @@ import { createElement, useId } from 'react';
 import { Platform, View } from 'react-native';
 
 import { useTheme } from './theming';
-import { Field, Label } from './ui';
+import { Field, Label, T } from './ui';
+import { formatDate } from '@/lib/wishes';
 
 type Props = {
   value: string;
@@ -32,6 +33,7 @@ export function DateField({ value, onChange, min, max }: Props) {
       />
     );
   }
+  const hintId = `${id}hint`;
   type Input = { value: string; validity: { badInput: boolean } };
   const report = (input: Input) =>
     onChange(input.validity.badInput ? INCOMPLETE_DATE : input.value);
@@ -41,6 +43,7 @@ export function DateField({ value, onChange, min, max }: Props) {
       {createElement('input', {
         id,
         type: 'date',
+        'aria-describedby': hintId,
         // Uncontrolled, so React never wipes the parts already typed.
         defaultValue: value === INCOMPLETE_DATE ? '' : value,
         min,
@@ -57,6 +60,10 @@ export function DateField({ value, onChange, min, max }: Props) {
           font: '16px HankenGrotesk_400Regular, sans-serif',
         },
       })}
+      {/* The browser input shows its own date format, so the hint gives only the range. */}
+      <T variant="small" muted id={hintId}>
+        Pick a date from {formatDate(min)} to {formatDate(max)}.
+      </T>
     </View>
   );
 }

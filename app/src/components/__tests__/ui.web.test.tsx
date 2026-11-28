@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import { Pressable } from 'react-native';
 
+import { DateField } from '../DateField';
 import { installWebStyles } from '../theming';
 import {
   Button,
@@ -29,6 +30,7 @@ jest.mock('react-native-gesture-handler', () => ({
 }));
 jest.mock('react-native-safe-area-context', () => ({
   SafeAreaView: require('react-native-web').View,
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 
 jest.mock('expo-router', () => ({
@@ -101,6 +103,14 @@ test('a field has a real label and its hint describes the input', () => {
   expect(input.labels?.[0].textContent).toBe('Edit link');
   const hint = document.getElementById(input.getAttribute('aria-describedby')!);
   expect(hint?.textContent).toBe('Paste a link.');
+});
+
+test('the date field words its range in English and describes the input with it', () => {
+  render(<DateField value="" onChange={() => {}} min="2026-11-29" max="2031-11-28" />);
+  const input = one<HTMLInputElement>('input[type="date"]');
+  expect(input.labels?.[0].textContent).toBe('Date (optional)');
+  const hint = document.getElementById(input.getAttribute('aria-describedby')!);
+  expect(hint?.textContent).toBe('Pick a date from November 29, 2026 to November 28, 2031.');
 });
 
 test('chips report which one is pressed', () => {
