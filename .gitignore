@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.expo/
+.wrangler/
+.dev.vars
+*.log
+.env*
+!.env.example
+web-build/
