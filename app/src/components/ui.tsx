@@ -34,7 +34,7 @@ import type {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import type { AnimatedRef } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemeProvider, themeData, useTheme } from './theming';
 import { openShop } from '@/lib/links';
@@ -427,6 +427,8 @@ export function Sheet({
   const heading = useRef<ComponentRef<typeof Text>>(null);
   const panel = useRef<ComponentRef<typeof View>>(null);
   const main = useContext(MainContext);
+  // Android 15+ and iOS draw the sheet under the system bar, outside any SafeAreaView.
+  const { bottom } = useSafeAreaInsets();
   // Read during the first render, before anything in the sheet takes focus.
   const [opener] = useState(() => (web ? (document.activeElement as HTMLElement | null) : null));
 
@@ -477,7 +479,10 @@ export function Sheet({
           >
             <Animated.ScrollView
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.sheetContent}
+              contentContainerStyle={[
+                styles.sheetContent,
+                { paddingBottom: styles.sheetContent.paddingBottom + bottom },
+              ]}
             >
               <View style={styles.between}>
                 <T
