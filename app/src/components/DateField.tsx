@@ -2,7 +2,7 @@ import { createElement, useId } from 'react';
 import { Platform, View } from 'react-native';
 
 import { useTheme } from './theming';
-import { Field, Label } from './ui';
+import { Field, Label, T } from './ui';
 
 type Props = {
   value: string;
@@ -19,12 +19,14 @@ export const INCOMPLETE_DATE = 'incomplete';
 export function DateField({ value, onChange, min, max }: Props) {
   const { colors } = useTheme();
   const id = useId();
+  const hintId = `${id}hint`;
+  const hint = `Year-month-day, from ${min} to ${max}`;
   if (Platform.OS !== 'web') {
     return (
       <Field
         label="Date (optional)"
         placeholder="2027-03-14"
-        hint={`Year-month-day, from ${min} to ${max}`}
+        hint={hint}
         value={value}
         onChangeText={onChange}
         maxLength={10}
@@ -41,6 +43,7 @@ export function DateField({ value, onChange, min, max }: Props) {
       {createElement('input', {
         id,
         type: 'date',
+        'aria-describedby': hintId,
         // Uncontrolled, so React never wipes the parts already typed.
         defaultValue: value === INCOMPLETE_DATE ? '' : value,
         min,
@@ -57,6 +60,9 @@ export function DateField({ value, onChange, min, max }: Props) {
           font: '16px HankenGrotesk_400Regular, sans-serif',
         },
       })}
+      <T variant="small" muted id={hintId}>
+        {hint}
+      </T>
     </View>
   );
 }
