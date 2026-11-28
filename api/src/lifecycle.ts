@@ -1,48 +1,16 @@
 import { newId } from './crypto';
 import { ApiError } from './errors';
-import { assignments, type ListChanges } from './store';
-
-export interface ListRow {
-  id: string;
-  owner_key_hash: string;
-  edit_token_hash: string | null;
-  kind: 'main' | 'occasion';
-  title: string;
-  owner_name: string | null;
-  occasion: string | null;
-  theme: string;
-  event_date: string | null;
-  created_at: string;
-  updated_at: string;
-  last_active_at: string;
-}
-
-export interface ItemRow {
-  id: string;
-  list_id: string;
-  url: string | null;
-  title: string;
-  image_url: string | null;
-  site_name: string | null;
-  site_icon: string | null;
-  price: string | null;
-  note: string | null;
-  starred: number;
-  position: number;
-  claim_token_hash: string | null;
-  claim_name: string | null;
-}
-
-export type Role = 'owner' | 'viewer';
-export type NewList = Pick<ListRow, 'kind' | 'title' | 'owner_name' | 'occasion' | 'theme' | 'event_date'>;
+import { assignments, MAX_WISHES, type ItemRow, type ListChanges, type ListRow, type NewList, type Role } from './rows';
+import { findItem, findList } from './store';
 
 const DAY_MS = 86_400_000;
 const GRACE_DAYS = 30;
 const INACTIVE_YEARS = 2;
+const MAX_YEARS_AHEAD = 5;
 const CACHE_TTL_MS = DAY_MS;
-// Free plan allows 50 D1 queries per invocation: 1 select, 4 per chunk, 3 cleanup.
 const CHUNK_SIZE = 500;
-const MAX_CHUNKS = 10;
+// Free plan allows 50 D1 queries per invocation: 1 select, 5 per batch (retries included), 3 cleanup.
+const MAX_BATCHES = 9;
 
 const isoDate = (date: Date) => date.toISOString().slice(0, 10);
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * DAY_MS);
@@ -54,7 +22,7 @@ function addYears(date: Date, years: number): Date {
 }
 
 // Yesterday in UTC is still today somewhere, so a date is over only once it is older than this.
-export const earliestOpenDate = (now: Date) => isoDate(addDays(now, -1));
+const earliestOpenDate = (now: Date) => isoDate(addDays(now, -1));
 
 export function isEnded(list: ListRow, now: Date): boolean {
   return list.kind === 'occasion' && list.event_date !== null && list.event_date < earliestOpenDate(now);
@@ -103,6 +71,19 @@ export function toItem(item: ItemRow, list: ListRow, role: Role, now: Date) {
   };
 }
 
+export async function openList(db: D1Database, id: string, now: Date): Promise<ListRow> {
+  const list = await findList(db, id);
+  if (!list) throw new ApiError('not_found', 'List not found');
+  if (isGone(list, now)) throw new ApiError('gone', 'This list has expired');
+  return list;
+}
+
+function assertDateRange(date: string, earliest: string, now: Date): void {
+  if (date < earliest) throw new ApiError('bad_request', `eventDate must be ${earliest} or later`);
+  const latest = isoDate(addYears(now, MAX_YEARS_AHEAD));
+  if (date > latest) throw new ApiError('bad_request', `eventDate must be ${latest} or earlier`);
+}
+
 export async function createList(
   db: D1Database,
   fields: NewList,
@@ -110,6 +91,7 @@ export async function createList(
   editTokenHash: string,
   now: Date,
 ): Promise<ListRow> {
+  if (fields.event_date !== null) assertDateRange(fields.event_date, earliestOpenDate(now), now);
   const at = now.toISOString();
   const created = await db
     .prepare(
@@ -147,29 +129,37 @@ export async function createList(
   throw new ApiError('conflict', 'This device already has a main wishlist');
 }
 
-// An ended list has shown its claims, so moving its date would hide them again for another round.
-export function assertDateEditable(list: ListRow, requested: unknown, now: Date): void {
-  if (requested !== undefined && requested !== list.event_date && isEnded(list, now)) {
-    throw new ApiError('conflict', 'This list has ended: keep it, move its wishes or delete it');
-  }
+// Records owner activity; wishesChanged also marks the list as updated.
+export async function touchList(db: D1Database, list: ListRow, now: Date, wishesChanged = false): Promise<ListRow> {
+  const at = now.toISOString();
+  const touched = { ...list, last_active_at: at, updated_at: wishesChanged ? at : list.updated_at };
+  await db
+    .prepare('UPDATE lists SET last_active_at = ?, updated_at = ? WHERE id = ?')
+    .bind(touched.last_active_at, touched.updated_at, list.id)
+    .run();
+  return touched;
 }
 
-export async function updateList(db: D1Database, list: ListRow, changes: ListChanges, now: Date): Promise<ListRow> {
-  const date = changes.event_date;
-  // With claims, a date before tomorrow would reveal them within a day of the edit.
-  const needsNoClaims = typeof date === 'string' && date < isoDate(addDays(now, 1));
-  const guard = needsNoClaims
-    ? 'AND NOT EXISTS (SELECT 1 FROM items WHERE list_id = lists.id AND claim_token_hash IS NOT NULL)'
-    : '';
-  const { sql, values } = assignments({ ...changes, updated_at: now.toISOString() });
-  // The guard sits in the UPDATE so a claim cannot land between the check and the write.
+export async function patchList(db: D1Database, list: ListRow, changes: ListChanges, now: Date): Promise<ListRow> {
+  const next = { ...changes };
+  // Clients resend the stored date with other edits, even after it has passed.
+  if (next.event_date === list.event_date) delete next.event_date;
+  if (next.event_date !== undefined) {
+    // An ended list has shown its claims, so moving its date would hide them again for another round.
+    if (isEnded(list, now)) {
+      throw new ApiError('conflict', 'This list has ended: keep it, move its wishes or delete it');
+    }
+    // Tomorrow at the earliest for every list, so the answer never depends on whether wishes are claimed.
+    if (next.event_date !== null) assertDateRange(next.event_date, isoDate(addDays(now, 1)), now);
+  }
+  const at = now.toISOString();
+  const { sql, values } = assignments({ ...next, updated_at: at, last_active_at: at });
   const updated = await db
-    .prepare(`UPDATE lists SET ${sql.join(', ')} WHERE id = ? ${guard} RETURNING *`)
+    .prepare(`UPDATE lists SET ${sql.join(', ')} WHERE id = ? RETURNING *`)
     .bind(...values, list.id)
     .first<ListRow>();
-  if (updated) return updated;
-  if (needsNoClaims) throw new ApiError('bad_request', 'eventDate must be tomorrow or later for this list');
-  throw new ApiError('not_found', 'List not found');
+  if (!updated) throw new ApiError('not_found', 'List not found');
+  return updated;
 }
 
 export async function keepList(db: D1Database, list: ListRow, now: Date): Promise<ListRow> {
@@ -183,6 +173,41 @@ export async function keepList(db: D1Database, list: ListRow, now: Date): Promis
   return kept;
 }
 
+export async function claimWish(
+  db: D1Database,
+  list: ListRow,
+  itemId: string,
+  tokenHash: string,
+  name: string | null,
+  now: Date,
+): Promise<void> {
+  // A claim made after the date would be deleted with the list when its wishes move.
+  if (isEnded(list, now)) throw new ApiError('conflict', 'This list has ended');
+  const { meta } = await db
+    .prepare(
+      `UPDATE items SET claim_token_hash = ?, claim_name = ?
+       WHERE id = ? AND list_id = ? AND claim_token_hash IS NULL`,
+    )
+    .bind(tokenHash, name, itemId, list.id)
+    .run();
+  if (meta.changes) return;
+  await findItem(db, list.id, itemId);
+  throw new ApiError('conflict', 'Someone is already getting this');
+}
+
+export async function unclaimWish(db: D1Database, list: ListRow, itemId: string, tokenHash: string): Promise<void> {
+  const { meta } = await db
+    .prepare(
+      `UPDATE items SET claim_token_hash = NULL, claim_name = NULL
+       WHERE id = ? AND list_id = ? AND claim_token_hash = ?`,
+    )
+    .bind(itemId, list.id, tokenHash)
+    .run();
+  if (meta.changes) return;
+  await findItem(db, list.id, itemId);
+  throw new ApiError('forbidden', 'This claim token does not match');
+}
+
 interface Move {
   sourceId: string;
   ownerKeyHash: string;
@@ -193,6 +218,8 @@ interface TransferOptions {
   // The daily job passes false so it never creates an empty main list nobody asked for.
   createIfEmpty: boolean;
 }
+
+const SOURCE_IDS = "(SELECT value ->> 'sourceId' FROM json_each(?1))";
 
 // Set-based so the query count does not grow with the number of lists. Run inside one batch (one
 // transaction), so a claim cannot land between the move and the delete. Earlier moves go first.
@@ -221,21 +248,38 @@ function transferStatements(db: D1Database, moves: Move[], options: TransferOpti
            JOIN items ON items.list_id = move.value ->> 'sourceId' AND items.claim_token_hash IS NULL)`,
       )
       .bind(json, at),
+    // Moves only what fits; each main list is counted once, however many wishes it receives.
     db
       .prepare(
         `UPDATE items SET list_id = moved.main_id, position = moved.position
          FROM (
-           SELECT wish.id AS item_id, main.id AS main_id,
-             (SELECT COALESCE(MAX(position), -1) FROM items WHERE list_id = main.id)
-               + ROW_NUMBER() OVER (PARTITION BY main.id ORDER BY move.key, wish.position, wish.id) AS position
-           FROM json_each(?1) AS move
-           JOIN items AS wish ON wish.list_id = move.value ->> 'sourceId' AND wish.claim_token_hash IS NULL
-           JOIN lists AS main ON main.owner_key_hash = move.value ->> 'ownerKeyHash' AND main.kind = 'main'
+           WITH moving AS (
+             SELECT wish.id AS item_id, main.id AS main_id,
+               ROW_NUMBER() OVER (PARTITION BY main.id ORDER BY move.key, wish.position, wish.id) AS seq
+             FROM json_each(?1) AS move
+             JOIN items AS wish ON wish.list_id = move.value ->> 'sourceId' AND wish.claim_token_hash IS NULL
+             JOIN lists AS main ON main.owner_key_hash = move.value ->> 'ownerKeyHash' AND main.kind = 'main'
+           ),
+           room AS (
+             SELECT target.main_id, COUNT(held.id) AS held, COALESCE(MAX(held.position), -1) AS last
+             FROM (SELECT DISTINCT main_id FROM moving) AS target
+             LEFT JOIN items AS held ON held.list_id = target.main_id
+             GROUP BY target.main_id
+           )
+           SELECT moving.item_id, moving.main_id, room.last + moving.seq AS position
+           FROM moving JOIN room ON room.main_id = moving.main_id
+           WHERE moving.seq <= ?2 - room.held
          ) AS moved
          WHERE items.id = moved.item_id`,
       )
+      .bind(json, MAX_WISHES),
+    // A list with a wish that did not fit survives.
+    db
+      .prepare(
+        `DELETE FROM lists WHERE id IN ${SOURCE_IDS}
+         AND NOT EXISTS (SELECT 1 FROM items WHERE list_id = lists.id AND claim_token_hash IS NULL)`,
+      )
       .bind(json),
-    db.prepare("DELETE FROM lists WHERE id IN (SELECT value ->> 'sourceId' FROM json_each(?1))").bind(json),
   ];
 }
 
@@ -249,34 +293,62 @@ export async function moveToMain(
   // Moving early would show the owner which wishes are claimed.
   if (!isEnded(list, now)) throw new ApiError('conflict', 'This list has not ended');
   const move = { sourceId: list.id, ownerKeyHash };
-  const [created, , moved, , main] = await db.batch<{ id: string }>([
+  const [source, created, , moved, , main, left] = await db.batch<{ id: string; n: number }>([
+    db.prepare('SELECT id FROM lists WHERE id = ?').bind(list.id),
     ...transferStatements(db, [move], { mainEditTokenHash, createIfEmpty: true }, now),
     db.prepare("SELECT id FROM lists WHERE owner_key_hash = ? AND kind = 'main'").bind(ownerKeyHash),
+    db.prepare('SELECT COUNT(*) AS n FROM items WHERE list_id = ? AND claim_token_hash IS NULL').bind(list.id),
+    db
+      .prepare('UPDATE lists SET updated_at = ?1, last_active_at = ?1 WHERE id = ?2')
+      .bind(now.toISOString(), list.id),
   ]);
+  // Another request removed the list between the lookup and this batch.
+  if (!source.results.length) throw new ApiError('not_found', 'List not found');
   return {
     mainListId: main.results[0]!.id,
     moved: moved.meta.changes,
+    skipped: left.results[0]!.n,
     created: created.meta.changes > 0,
   };
 }
 
+function autoMoveStatements(db: D1Database, moves: Move[], now: Date) {
+  const json = JSON.stringify(moves);
+  return [
+    ...transferStatements(db, moves, { mainEditTokenHash: null, createIfEmpty: false }, now),
+    // A list left over because the main list is full becomes ongoing, so its owner can still open it.
+    db
+      .prepare(
+        `UPDATE lists SET event_date = NULL, updated_at = ?2, last_active_at = ?2 WHERE id IN ${SOURCE_IDS}`,
+      )
+      .bind(json, now.toISOString()),
+  ];
+}
+
 // Ended is derived from eventDate on read, so the contract's "mark ended" step needs no write.
 export async function runDailyJob(db: D1Database, now: Date): Promise<void> {
-  // shortcut: at most 5000 lists a run, the rest wait a day; use Queues if one date ever expires more.
+  // shortcut: at most 4500 lists a run, the rest wait a day; use Queues if one date ever expires more.
   const { results: expired } = await db
     .prepare(
       `SELECT id AS sourceId, owner_key_hash AS ownerKeyHash FROM lists
        WHERE kind = 'occasion' AND event_date <= ?1 ORDER BY event_date, created_at, id LIMIT ?2`,
     )
-    .bind(isoDate(addDays(now, -GRACE_DAYS)), CHUNK_SIZE * MAX_CHUNKS)
+    .bind(isoDate(addDays(now, -GRACE_DAYS)), CHUNK_SIZE * MAX_BATCHES)
     .all<Move>();
 
+  const queue: Move[][] = [];
   for (let start = 0; start < expired.length; start += CHUNK_SIZE) {
-    const chunk = expired.slice(start, start + CHUNK_SIZE);
+    queue.push(expired.slice(start, start + CHUNK_SIZE));
+  }
+  for (let batches = 0; batches < MAX_BATCHES && queue.length; batches++) {
+    const chunk = queue.shift()!;
     try {
-      await db.batch(transferStatements(db, chunk, { mainEditTokenHash: null, createIfEmpty: false }, now));
+      await db.batch(autoMoveStatements(db, chunk, now));
     } catch (error) {
       console.error('auto-move failed', chunk[0].sourceId, chunk.length, error);
+      // Halves go to the back so one bad list cannot hold up the rest.
+      const half = Math.ceil(chunk.length / 2);
+      if (chunk.length > 1) queue.push(chunk.slice(0, half), chunk.slice(half));
     }
   }
 

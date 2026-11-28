@@ -1,9 +1,10 @@
 import { createScheduledController } from 'cloudflare:test';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { newToken } from '../src/crypto';
 import worker from '../src/index';
-import { createList, expiresAt, isEnded, runDailyJob, type ListRow, type NewList } from '../src/lifecycle';
-import { addItem, claimItem, findList, listItems } from '../src/store';
+import { claimWish, createList, expiresAt, isEnded, runDailyJob } from '../src/lifecycle';
+import type { ListRow, NewList } from '../src/rows';
+import { addItem, findList, listItems } from '../src/store';
 import { env } from './helpers';
 
 const db = () => env.DB;
@@ -44,7 +45,7 @@ describe('daily job', () => {
     const row = await list();
     const free = await addItem(db(), row.id, { title: 'free' });
     const taken = await addItem(db(), row.id, { title: 'taken' });
-    await claimItem(db(), row.id, taken.id, 'hash', null);
+    await claimWish(db(), row, taken.id, 'hash', null, CREATED);
 
     await runDailyJob(db(), at('2027-03-30T23:00:00Z'));
     expect(await findList(db(), row.id)).not.toBeNull();
@@ -119,6 +120,102 @@ describe('daily job', () => {
     const a = await addItem(db(), earlier.id, { title: 'a' });
     await runDailyJob(db(), at('2027-04-01T03:00:00Z'));
     expect((await listItems(db(), main.id)).map((item) => item.id)).toEqual([own.id, a.id, b.id]);
+  });
+
+  // Fills a list with wishes in one statement; positions start at 0.
+  const fill = (listId: string, prefix: string, total: number) =>
+    db()
+      .prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
+         INSERT INTO items (id, list_id, title, position) SELECT ?3 || i, ?1, 'x', i FROM n`,
+      )
+      .bind(listId, total, prefix)
+      .run();
+  const held = (listId: string) =>
+    db().prepare('SELECT count(*) AS n FROM items WHERE list_id = ?').bind(listId).first('n');
+
+  it('moves what fits into a full main list and keeps the rest as an ongoing list', async () => {
+    const owner = newToken();
+    const main = await list({ kind: 'main', occasion: null, event_date: null }, owner);
+    await fill(main.id, 'm', 498);
+    const row = await list({}, owner);
+    await fill(row.id, 'w', 5);
+    await claimWish(db(), row, 'w0', 'hash', null, CREATED);
+    const now = at('2027-04-01T03:00:00Z');
+
+    await runDailyJob(db(), now);
+
+    expect(await held(main.id)).toBe(500);
+    expect((await listItems(db(), main.id)).slice(-2).map((i) => [i.id, i.position])).toEqual([
+      ['w1', 498],
+      ['w2', 499],
+    ]);
+    expect(await findList(db(), row.id)).toMatchObject({ event_date: null, last_active_at: now.toISOString() });
+    expect((await listItems(db(), row.id)).map((i) => i.id)).toEqual(['w0', 'w3', 'w4']);
+  });
+
+  it('shares the room between lists of one owner, oldest first', async () => {
+    const owner = newToken();
+    const older = await list({ event_date: '2027-02-01' }, owner);
+    const newer = await list({ event_date: '2027-02-02' }, owner);
+    await fill(older.id, 'a', 300);
+    await fill(newer.id, 'b', 300);
+    await runDailyJob(db(), at('2027-04-01T03:00:00Z'));
+    const main = await mainOf(owner);
+    expect(await held(main!.id)).toBe(500);
+    expect(await findList(db(), older.id)).toBeNull();
+    expect(await held(newer.id)).toBe(100);
+  });
+
+  it('reads little more than the wishes it moves', async () => {
+    const owner = newToken();
+    const main = await list({ kind: 'main', occasion: null, event_date: null }, owner);
+    await fill(main.id, 'm', 250);
+    await fill((await list({}, owner)).id, 'w', 250);
+    let rowsRead = 0;
+    const metered = {
+      prepare: (sql: string) => db().prepare(sql),
+      batch: async (statements: D1PreparedStatement[]) => {
+        const results = await db().batch(statements);
+        rowsRead += results.reduce((sum, result) => sum + result.meta.rows_read, 0);
+        return results;
+      },
+    } as unknown as D1Database;
+    await runDailyJob(metered, at('2027-04-01T03:00:00Z'));
+    expect(await held(main.id)).toBe(500);
+    // The old per-wish MAX(position) read over 60,000 rows here.
+    expect(rowsRead).toBeLessThan(10_000);
+  });
+
+  it('splits a failing chunk so the other lists still finish, within the query limit', async () => {
+    const rows: ListRow[] = [];
+    for (let day = 10; day < 18; day++) rows.push(await list({ event_date: `2027-02-${day}` }));
+    for (const [index, row] of rows.entries()) await fill(row.id, `w${index}-`, 1);
+    let queries = 0;
+    const poisoned = {
+      prepare: (sql: string) => {
+        queries++;
+        const statement = db().prepare(sql);
+        return {
+          bind: (...values: unknown[]) => {
+            const bound = statement.bind(...values);
+            const hit = String(values[0]).includes(rows[2].id);
+            return Object.assign(bound, { poisoned: hit });
+          },
+          all: () => statement.all(),
+        };
+      },
+      batch: (statements: (D1PreparedStatement & { poisoned?: boolean })[]) =>
+        statements.some((s) => s.poisoned) ? Promise.reject(new Error('boom')) : db().batch(statements),
+    } as unknown as D1Database;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await runDailyJob(poisoned, at('2027-04-01T03:00:00Z'));
+    log.mockRestore();
+
+    const left = await db().prepare("SELECT id FROM lists WHERE kind = 'occasion'").all<{ id: string }>();
+    expect(left.results).toEqual([{ id: rows[2].id }]);
+    expect(queries).toBeLessThanOrEqual(50);
   });
 
   it('creates no main list when there is nothing to move', async () => {

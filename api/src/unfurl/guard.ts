@@ -33,6 +33,7 @@ export function isPublicAddress(address: string): boolean {
   const [first, second] = address.split(':').map((part) => parseInt(part || '0', 16));
   if (!(first >= 0x2000 && first <= 0x3fff)) return false;
   if (first === 0x2002) return false;
+  if (first === 0x3fff && second < 0x1000) return false;
   return !(first === 0x2001 && (second < 0x200 || second === 0xdb8));
 }
 
@@ -56,6 +57,8 @@ async function resolve(host: string, signal: AbortSignal): Promise<string[]> {
 export async function assertPublicUrl(url: URL, signal: AbortSignal): Promise<void> {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new BlockedUrl('Only http and https links work');
   if (url.username || url.password) throw new BlockedUrl('Links with a username or password are not allowed');
+  // The parser empties the port when it is the scheme's default.
+  if (url.port) throw new BlockedUrl('Only the default web ports are allowed');
 
   const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   const refused = new BlockedUrl('This address is not allowed');

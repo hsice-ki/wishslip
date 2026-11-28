@@ -1,4 +1,4 @@
-import type { ListRow } from './lifecycle';
+import type { ListRow } from './rows';
 
 const escapeHtml = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { hashToken, hmac, newToken } from '../src/crypto';
+import { moveToMain } from '../src/lifecycle';
+import { clientKey } from '../src/ratelimit';
+import { findList, reorderItems } from '../src/store';
 import { call, claim, daysFromNow, env, makeItem, makeList, setEventDate } from './helpers';
 
 const errorCode = (result: { data?: { error?: { code: string } } }) => result.data?.error?.code;
@@ -61,25 +64,12 @@ describe('lists', () => {
     expect(errorCode(await call(path))).toBe('not_found');
   });
 
-  it('refuses to PATCH eventDate into the past, and allows yesterday without claims', async () => {
+  it.each([false, true])('requires tomorrow or later for a new date, claimed: %s', async (claimed) => {
     const list = await makeList({ eventDate: daysFromNow(5) });
-    await makeItem(list);
-    const path = `/api/lists/${list.id}`;
-    const patch = (eventDate: string) => call(path, { method: 'PATCH', token: list.token, body: { eventDate } });
-    const past = await patch(daysFromNow(-2));
-    expect(past.status).toBe(400);
-    expect(errorCode(past)).toBe('bad_request');
-    const yesterday = await patch(daysFromNow(-1));
-    expect(yesterday.status).toBe(200);
-    expect(yesterday.data.list.ended).toBe(false);
-  });
-
-  it('requires tomorrow or later for a new date once a wish is claimed', async () => {
-    const list = await makeList({ eventDate: daysFromNow(5) });
-    await makeItem(list);
-    await claim(list.id, await makeItem(list), 'Sam');
+    const item = await makeItem(list);
+    if (claimed) await claim(list.id, item, 'Sam');
     const patch = (body: object) => call(`/api/lists/${list.id}`, { method: 'PATCH', token: list.token, body });
-    for (const eventDate of [daysFromNow(-1), daysFromNow(0)]) {
+    for (const eventDate of [daysFromNow(-2), daysFromNow(-1), daysFromNow(0)]) {
       const refused = await patch({ title: 'Sneaky', eventDate });
       expect(refused.status).toBe(400);
       expect(errorCode(refused)).toBe('bad_request');
@@ -88,8 +78,22 @@ describe('lists', () => {
     expect(unchanged.data.list).toMatchObject({ title: 'Birthday', eventDate: daysFromNow(5) });
     expect((await patch({ eventDate: daysFromNow(1) })).status).toBe(200);
     expect((await patch({ eventDate: null })).data.list.eventDate).toBeNull();
-    expect((await patch({ eventDate: daysFromNow(-1) })).status).toBe(400);
     expect((await patch({ title: 'Renamed' })).status).toBe(200);
+  });
+
+  it('caps eventDate at five years ahead on create and update', async () => {
+    const list = await makeList({ eventDate: daysFromNow(5 * 365) });
+    const patch = (eventDate: string) =>
+      call(`/api/lists/${list.id}`, { method: 'PATCH', token: list.token, body: { eventDate } });
+    for (const eventDate of [daysFromNow(5 * 366 + 2), '9999-12-15']) {
+      expect((await patch(eventDate)).status).toBe(400);
+      const created = await call('/api/lists', {
+        method: 'POST',
+        headers: { 'x-owner-key': newToken() },
+        body: { kind: 'occasion', title: 'A', theme: 'plain', eventDate },
+      });
+      expect(created.status).toBe(400);
+    }
   });
 
   it('accepts a resent stored date on a claimed list', async () => {
@@ -121,6 +125,76 @@ describe('lists', () => {
       expect(moved.status).toBe(409);
       expect(errorCode(moved)).toBe('conflict');
     }
+  });
+
+  it('bumps activity on every owner write and updatedAt on wish writes', async () => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    const path = `/api/lists/${list.id}`;
+    const old = '2020-01-01T00:00:00.000Z';
+    const writes: [string, string, object?][] = [
+      ['PATCH', path, { title: 'x' }],
+      ['POST', `${path}/items`, { title: 'y' }],
+      ['PATCH', `${path}/items/${item}`, { note: 'n' }],
+      ['PUT', `${path}/order`],
+      ['DELETE', `${path}/items/${item}`],
+    ];
+    for (const [method, target, body] of writes) {
+      const ids = (await call(path)).data.items.map((i: { id: string }) => i.id);
+      await env.DB.prepare('UPDATE lists SET last_active_at = ?1, updated_at = ?1 WHERE id = ?2')
+        .bind(old, list.id)
+        .run();
+      const sent = method === 'PUT' ? { itemIds: ids } : body;
+      const result = await call(target, { method, token: list.token, body: sent });
+      expect(result.status, `${method} ${target}`).toBeLessThan(300);
+      const row = await env.DB.prepare('SELECT last_active_at, updated_at FROM lists WHERE id = ?')
+        .bind(list.id)
+        .first<{ last_active_at: string; updated_at: string }>();
+      expect(row!.last_active_at, `${method} ${target}`).not.toBe(old);
+      expect(row!.updated_at, `${method} ${target}`).not.toBe(old);
+    }
+  });
+
+  it.each([
+    ['PATCH', '', { title: 'x' }],
+    ['DELETE', '', undefined],
+    ['POST', '/keep', undefined],
+    ['POST', '/move-to-main', undefined],
+    ['POST', '/items', { title: 'x' }],
+    ['PATCH', '/items/ITEM', { title: 'x' }],
+    ['DELETE', '/items/ITEM', undefined],
+    ['PUT', '/order', { itemIds: [] }],
+  ])('guards %s /api/lists/:id%s', async (method, suffix, body) => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    const path = `/api/lists/${list.id}${suffix.replace('ITEM', item)}`;
+    expect((await call(path, { method, body })).status).toBe(401);
+    expect((await call(path, { method, body, token: newToken() })).status).toBe(403);
+    await setEventDate(list.id, daysFromNow(-31));
+    const gone = await call(path, { method, body, token: list.token });
+    expect(gone.status).toBe(410);
+    expect(errorCode(gone)).toBe('gone');
+  });
+
+  it('answers gone to claims and drops list tags from a gone preview', async () => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    await setEventDate(list.id, daysFromNow(-31));
+    const path = `/api/lists/${list.id}/items/${item}/claim`;
+    expect((await call(path, { method: 'POST' })).status).toBe(410);
+    expect((await call(path, { method: 'DELETE', headers: { 'x-claim-token': newToken() } })).status).toBe(410);
+    expect((await call(`/l/${list.id}`)).text).not.toContain('og:title');
+  });
+
+  it('rejects a body over 64 KB', async () => {
+    const list = await makeList();
+    const result = await call(`/api/lists/${list.id}/items`, {
+      method: 'POST',
+      token: list.token,
+      body: { title: 'x', note: 'n'.repeat(70_000) },
+    });
+    expect(result.status).toBe(400);
+    expect(result.data.error.message).toBe('Body is too large');
   });
 
   it('bumps lastActiveAt on owner reads only', async () => {
@@ -202,7 +276,120 @@ describe('wishes', () => {
   });
 });
 
+describe('wish limits', () => {
+  const fill = (listId: string, total: number, prefix: string) =>
+    env.DB.prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < ?2 - 1)
+       INSERT INTO items (id, list_id, title, position) SELECT ?3 || i, ?1, 'x', i FROM n`,
+    )
+      .bind(listId, total, prefix)
+      .run();
+
+  it('holds 500 wishes at most and can reorder all of them', async () => {
+    const list = await makeList();
+    await fill(list.id, 499, `${list.id}-`);
+    await makeItem(list);
+    const full = await call(`/api/lists/${list.id}/items`, { method: 'POST', token: list.token, body: { title: 'x' } });
+    expect(full.status).toBe(409);
+    expect(full.data.error).toEqual({ code: 'conflict', message: 'This list is full' });
+
+    const ids = (await call(`/api/lists/${list.id}`)).data.items.map((i: { id: string }) => i.id).reverse();
+    const order = await call(`/api/lists/${list.id}/order`, { method: 'PUT', token: list.token, body: { itemIds: ids } });
+    expect(order.status).toBe(204);
+    expect((await call(`/api/lists/${list.id}`)).data.items.map((i: { id: string }) => i.id)).toEqual(ids);
+  });
+
+  it('reorders with a number of reads that grows with the list, not its square', async () => {
+    const list = await makeList();
+    await fill(list.id, 500, `${list.id}-`);
+    const ids = Array.from({ length: 500 }, (_, i) => `${list.id}-${499 - i}`);
+    let rowsRead = 0;
+    const metered = {
+      prepare: (sql: string) => {
+        const statement = env.DB.prepare(sql);
+        return {
+          bind: (...values: unknown[]) => {
+            const bound = statement.bind(...values);
+            return {
+              all: () => bound.all(),
+              run: async () => {
+                const result = await bound.run();
+                rowsRead += result.meta.rows_read;
+                return result;
+              },
+            };
+          },
+        };
+      },
+    } as unknown as D1Database;
+    await reorderItems(metered, list.id, ids);
+    expect(rowsRead).toBeLessThan(3_000);
+  });
+
+  it('moves what fits to a full main list, reports the rest and keeps the occasion list', async () => {
+    const main = await makeList({ kind: 'main', title: 'Mine' });
+    await fill(main.id, 499, `${main.id}-`);
+    const list = await makeList({}, main.ownerKey);
+    const first = await makeItem(list);
+    const second = await makeItem(list);
+    const third = await makeItem(list);
+    await claim(list.id, third);
+    await setEventDate(list.id, daysFromNow(-2));
+    const move = () =>
+      call(`/api/lists/${list.id}/move-to-main`, {
+        method: 'POST',
+        token: list.token,
+        headers: { 'x-owner-key': main.ownerKey },
+      });
+
+    expect((await move()).data).toEqual({ mainListId: main.id, moved: 1, skipped: 1 });
+    const kept = await call(`/api/lists/${list.id}`, { token: list.token });
+    expect(kept.data.list).toMatchObject({ ended: true });
+    expect(kept.data.items.map((i: { id: string }) => i.id)).toEqual([second, third]);
+    expect((await move()).data).toMatchObject({ moved: 0, skipped: 1 });
+
+    await call(`/api/lists/${main.id}/items/${first}`, { method: 'DELETE', token: main.token });
+    expect((await move()).data).toMatchObject({ moved: 1, skipped: 0 });
+    expect((await call(`/api/lists/${list.id}`)).status).toBe(404);
+  });
+
+  it('answers not found when the list vanished before the move', async () => {
+    const list = await makeList();
+    await setEventDate(list.id, daysFromNow(-2));
+    const row = (await findList(env.DB, list.id))!;
+    await env.DB.prepare('DELETE FROM lists WHERE id = ?').bind(list.id).run();
+    await expect(moveToMain(env.DB, row, 'other-owner', 'hash', new Date())).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM lists WHERE owner_key_hash = 'other-owner'").first('n')).toBe(0);
+  });
+
+  it('checks the link length after encoding', async () => {
+    const list = await makeList();
+    const post = (url: string) =>
+      call(`/api/lists/${list.id}/items`, { method: 'POST', token: list.token, body: { title: 'x', url } });
+    expect((await post(`https://shop.example/${'\u00e9'.repeat(500)}`)).status).toBe(400);
+    expect((await post(`https://shop.example/${'\u00e9'.repeat(300)}`)).status).toBe(201);
+  });
+});
+
 describe('claims', () => {
+  it('refuses a claim on an ended list but still lets a claimer undo', async () => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    const early = await makeItem(list);
+    const first = await claim(list.id, early);
+    await setEventDate(list.id, daysFromNow(-2));
+    const late = await claim(list.id, item);
+    expect(late.status).toBe(409);
+    expect(errorCode(late)).toBe('conflict');
+    const undo = await call(`/api/lists/${list.id}/items/${early}/claim`, {
+      method: 'DELETE',
+      headers: { 'x-claim-token': first.data.claimToken },
+    });
+    expect(undo.status).toBe(204);
+  });
+
   it('hides claims from the owner until the date passes, and always shows viewers', async () => {
     const list = await makeList({ eventDate: daysFromNow(0) });
     const item = await makeItem(list);
@@ -278,6 +465,13 @@ describe('ending', () => {
     expect(keep.status).toBe(409);
   });
 
+  it('requires the owner key to move', async () => {
+    const list = await makeList();
+    await setEventDate(list.id, daysFromNow(-2));
+    const result = await call(`/api/lists/${list.id}/move-to-main`, { method: 'POST', token: list.token });
+    expect(result.status).toBe(401);
+  });
+
   it('keeps an ended list as ongoing', async () => {
     const list = await makeList();
     await setEventDate(list.id, daysFromNow(-2));
@@ -308,7 +502,7 @@ describe('ending', () => {
     const y = await makeItem(next, { title: 'y' });
     await setEventDate(next.id, daysFromNow(-2));
     const second = await move(next, list.ownerKey);
-    expect(second.data).toEqual({ mainListId: first.data.mainListId, moved: 2 });
+    expect(second.data).toEqual({ mainListId: first.data.mainListId, moved: 2, skipped: 0 });
     const merged = (await call(mainPath)).data.items;
     expect(merged.map((i: { id: string }) => i.id)).toEqual([free, x, y]);
     expect(new Set(merged.map((i: { position: number }) => i.position)).size).toBe(3);
@@ -350,6 +544,45 @@ describe('rate limits', () => {
     }
     expect(statuses[0]).toBe(404);
     expect(statuses).toContain(429);
+  });
+});
+
+describe('rate limit abuse', () => {
+  it('allows 60 unfurls an hour and stops counting at the limit', async () => {
+    await env.DB.prepare('DELETE FROM rate_limits').run();
+    const attempt = () =>
+      call('/api/unfurl', { method: 'POST', body: {}, headers: { 'cf-connecting-ip': '203.0.113.13' } });
+    for (let i = 0; i < 60; i++) expect((await attempt()).status).toBe(400);
+    for (let i = 0; i < 3; i++) expect((await attempt()).status).toBe(429);
+    expect(await env.DB.prepare('SELECT count FROM rate_limits').first('count')).toBe(60);
+  });
+
+  it('puts the per minute limiter in front of the hourly counter', async () => {
+    await env.DB.prepare('DELETE FROM rate_limits').run();
+    const blocked = { ...env, GENERAL_LIMIT: { limit: async () => ({ success: false }) } };
+    const response = await app.request('/api/unfurl', { method: 'POST' }, blocked);
+    expect(response.status).toBe(429);
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM rate_limits').first('n')).toBe(0);
+  });
+
+  it('shares one bucket across an IPv6 /64', async () => {
+    await env.DB.prepare('DELETE FROM rate_limits').run();
+    for (const ip of ['2001:db8:1:2::1', '2001:0db8:0001:0002:ffff:ffff:ffff:ffff', '2001:db8:1:3::1']) {
+      await call('/api/unfurl', { method: 'POST', body: {}, headers: { 'cf-connecting-ip': ip } });
+    }
+    const counts = await env.DB.prepare('SELECT count FROM rate_limits ORDER BY count').all();
+    expect(counts.results).toEqual([{ count: 1 }, { count: 2 }]);
+  });
+
+  it.each([
+    ['203.0.113.7', '203.0.113.7'],
+    ['::1', '0:0:0:0'],
+    ['2001:db8::', '2001:db8:0:0'],
+    ['2001:db8::5:6:7:8', '2001:db8:0:0'],
+    ['fe80:1:2:3:4:5:6:7', 'fe80:1:2:3'],
+    ['::ffff:203.0.113.7', '::ffff:203.0.113.7'],
+  ])('keys %s as %s', (ip, key) => {
+    expect(clientKey(ip)).toBe(key);
   });
 });
 

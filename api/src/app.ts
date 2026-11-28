@@ -1,22 +1,25 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
-import { hashToken, newToken } from './crypto';
+import { hashToken, newToken, sameHash } from './crypto';
 import type { Env } from './env';
 import { ApiError } from './errors';
 import {
-  assertDateEditable,
+  claimWish,
   createList,
   isGone,
   keepList,
   moveToMain,
+  openList,
+  patchList,
   toItem,
   toList,
-  updateList,
-  type ListRow,
+  touchList,
+  unclaimWish,
 } from './lifecycle';
 import { injectPreview } from './preview';
 import { rateLimit } from './ratelimit';
+import type { ListRow, Role } from './rows';
 import * as store from './store';
 import { unfurl } from './unfurl/fetch';
 import { BlockedUrl } from './unfurl/guard';
@@ -34,19 +37,14 @@ const localCors = cors({
   allowHeaders: ['Authorization', 'Content-Type', 'X-Owner-Key', 'X-Claim-Token'],
 });
 
-async function liveList(c: Context<App>, now: Date): Promise<ListRow> {
-  const list = await store.findList(c.env.DB, c.req.param('id')!);
-  if (!list) throw new ApiError('not_found', 'List not found');
-  if (isGone(list, now)) throw new ApiError('gone', 'This list has expired');
-  return list;
-}
+const liveList = (c: Context<App>, now: Date) => openList(c.env.DB, c.req.param('id')!, now);
 
 // A wrong token is refused rather than downgraded to viewer, which would show an owner the claims.
 async function requireToken(c: Context<App>, list: ListRow): Promise<void> {
   const header = c.req.header('authorization');
   if (!header) throw new ApiError('unauthorized', 'An edit token is required');
   const token = /^Bearer\s+(\S+)$/i.exec(header)?.[1];
-  if (!token || (await hashToken(token)) !== list.edit_token_hash) {
+  if (!token || !sameHash(await hashToken(token), list.edit_token_hash)) {
     throw new ApiError('forbidden', 'This edit token does not match');
   }
 }
@@ -85,7 +83,7 @@ app.use(
 app.post('/api/lists', async (c) => {
   const now = new Date();
   const owner = await ownerKeyHash(c);
-  const fields = validate.newList(await validate.readBody(c.req.raw), now);
+  const fields = validate.newList(await validate.readBody(c.req.raw));
   const editToken = newToken();
   const list = await createList(c.env.DB, fields, owner, await hashToken(editToken), now);
   return c.json({ list: toList(list, now), editToken }, 201);
@@ -94,11 +92,11 @@ app.post('/api/lists', async (c) => {
 app.get('/api/lists/:id', async (c) => {
   const now = new Date();
   let list = await liveList(c, now);
-  let role: 'owner' | 'viewer' = 'viewer';
+  let role: Role = 'viewer';
   if (c.req.header('authorization')) {
     await requireToken(c, list);
     role = 'owner';
-    list = await store.touchList(c.env.DB, list, now);
+    list = await touchList(c.env.DB, list, now);
   }
   const items = await store.listItems(c.env.DB, list.id);
   c.header('Cache-Control', 'no-store');
@@ -108,10 +106,8 @@ app.get('/api/lists/:id', async (c) => {
 app.patch('/api/lists/:id', async (c) => {
   const now = new Date();
   const list = await ownedList(c, now);
-  const body = await validate.readBody(c.req.raw);
-  assertDateEditable(list, body.eventDate, now);
-  const changes = validate.listChanges(body, list.kind, now, list.event_date);
-  return c.json({ list: toList(await updateList(c.env.DB, list, changes, now), now) });
+  const changes = validate.listChanges(await validate.readBody(c.req.raw), list.kind);
+  return c.json({ list: toList(await patchList(c.env.DB, list, changes, now), now) });
 });
 
 app.delete('/api/lists/:id', async (c) => {
@@ -131,14 +127,14 @@ app.post('/api/lists/:id/move-to-main', async (c) => {
   const list = await ownedList(c, now);
   const owner = await ownerKeyHash(c);
   const mainEditToken = newToken();
-  const { mainListId, moved, created } = await moveToMain(
+  const { mainListId, moved, skipped, created } = await moveToMain(
     c.env.DB,
     list,
     owner,
     await hashToken(mainEditToken),
     now,
   );
-  return c.json({ mainListId, moved, ...(created && { mainEditToken }) });
+  return c.json({ mainListId, moved, skipped, ...(created && { mainEditToken }) });
 });
 
 app.post('/api/lists/:id/items', async (c) => {
@@ -146,6 +142,7 @@ app.post('/api/lists/:id/items', async (c) => {
   const list = await ownedList(c, now);
   const fields = validate.newItem(await validate.readBody(c.req.raw));
   const item = await store.addItem(c.env.DB, list.id, fields);
+  await touchList(c.env.DB, list, now, true);
   return c.json({ item: toItem(item, list, 'owner', now) }, 201);
 });
 
@@ -154,27 +151,33 @@ app.patch('/api/lists/:id/items/:itemId', async (c) => {
   const list = await ownedList(c, now);
   const changes = validate.itemChanges(await validate.readBody(c.req.raw));
   const item = await store.updateItem(c.env.DB, list.id, c.req.param('itemId'), changes);
+  await touchList(c.env.DB, list, now, Object.keys(changes).length > 0);
   return c.json({ item: toItem(item, list, 'owner', now) });
 });
 
 app.delete('/api/lists/:id/items/:itemId', async (c) => {
-  const list = await ownedList(c, new Date());
+  const now = new Date();
+  const list = await ownedList(c, now);
   await store.deleteItem(c.env.DB, list.id, c.req.param('itemId'));
+  await touchList(c.env.DB, list, now, true);
   return c.body(null, 204);
 });
 
 app.put('/api/lists/:id/order', async (c) => {
-  const list = await ownedList(c, new Date());
+  const now = new Date();
+  const list = await ownedList(c, now);
   await store.reorderItems(c.env.DB, list.id, validate.itemIds(await validate.readBody(c.req.raw)));
+  await touchList(c.env.DB, list, now, true);
   return c.body(null, 204);
 });
 
 app.post('/api/lists/:id/items/:itemId/claim', async (c) => {
-  const list = await liveList(c, new Date());
+  const now = new Date();
+  const list = await liveList(c, now);
   const body = await validate.readBody(c.req.raw, true);
   const name = validate.optionalText(body.name, 'name', 40);
   const claimToken = newToken();
-  await store.claimItem(c.env.DB, list.id, c.req.param('itemId'), await hashToken(claimToken), name);
+  await claimWish(c.env.DB, list, c.req.param('itemId'), await hashToken(claimToken), name, now);
   return c.json({ claimToken }, 201);
 });
 
@@ -182,7 +185,7 @@ app.delete('/api/lists/:id/items/:itemId/claim', async (c) => {
   const list = await liveList(c, new Date());
   const token = c.req.header('x-claim-token');
   if (!token) throw new ApiError('unauthorized', 'X-Claim-Token is required');
-  await store.unclaimItem(c.env.DB, list.id, c.req.param('itemId'), await hashToken(token));
+  await unclaimWish(c.env.DB, list, c.req.param('itemId'), await hashToken(token));
   return c.body(null, 204);
 });
 

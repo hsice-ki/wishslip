@@ -71,7 +71,9 @@ Ordering: starred wishes first, then `position` ascending.
 
 Errors: `{ error: { code, message } }` with codes `bad_request`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `rate_limited`, `gone` (expired list, before the daily job removes it), `internal` (500).
 
-`eventDate` must be yesterday (UTC) or later on create and update; resending the stored value is a no-op. A list is `ended`, and claims are revealed to the owner, once `eventDate` is earlier than yesterday (UTC), meaning the date is over in every timezone. An ended list's `eventDate` cannot change (`409`); it only takes keep, move-to-main, or delete. When any wish on the list is claimed, a new `eventDate` must be tomorrow (UTC) or later, so backdating cannot trigger an early reveal. Clearing it to `null` is allowed and never reveals.
+`eventDate` must be yesterday (UTC) or later on create and update; resending the stored value is a no-op. A list is `ended`, and claims are revealed to the owner, once `eventDate` is earlier than yesterday (UTC), meaning the date is over in every timezone. An ended list's `eventDate` cannot change (`409`); it only takes keep, move-to-main, or delete. On update, a new non-null `eventDate` must be tomorrow (UTC) or later, whether or not wishes are claimed, so the rule leaks nothing about claims. Clearing it to `null` is allowed and never reveals. `eventDate` is at most 5 years ahead.
+
+Claims on an ended list return `409`. A list holds at most 500 wishes (`409` "This list is full"). If move-to-main cannot fit every unclaimed wish, it moves what fits, returns `{ mainListId, moved, skipped }`, and keeps the occasion list.
 
 CORS: allowed only for `http://localhost:<port>` and `http://127.0.0.1:<port>` (local Expo web dev).
 

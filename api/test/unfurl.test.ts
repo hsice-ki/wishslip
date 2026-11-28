@@ -103,6 +103,13 @@ describe('SSRF guard', () => {
     'file:///etc/passwd',
     'javascript:alert(1)',
     'http://user:pw@shop.example/',
+    'http://shop.example:22/',
+    'https://shop.example:6379/',
+    'http://shop.example:443/',
+    'http://93.184.216.34:8080/',
+    'http://[64:ff9b::7f00:1]/',
+    'http://[2002:7f00:1::]/',
+    'http://[3fff::1]/',
   ])('refuses %s', async (url) => {
     await expect(assertPublicUrl(new URL(url), signal())).rejects.toBeInstanceOf(BlockedUrl);
   });
@@ -112,6 +119,8 @@ describe('SSRF guard', () => {
     expect(isPublicAddress('2606:4700::6810:84e5')).toBe(true);
     expect(isPublicAddress('172.32.0.1')).toBe(true);
     expect(isPublicAddress('2001:db8::1')).toBe(false);
+    expect(isPublicAddress('3fff:fff::1')).toBe(false);
+    expect(isPublicAddress('3fff:1000::1')).toBe(true);
   });
 });
 
@@ -168,6 +177,19 @@ describe('POST /api/unfurl', () => {
       expect(result.data.error.code).toBe('bad_request');
     }
   });
+
+  it.each(['::1', 'fd00::1', '64:ff9b::a00:1', '2002:a00:1::', '::ffff:10.0.0.1'])(
+    'refuses a host whose AAAA answer is %s',
+    async (address) => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const type = new URL(input instanceof Request ? input.url : input).searchParams.get('type');
+        return Response.json({
+          Answer: [type === 'A' ? { type: 1, data: '93.184.216.34' } : { type: 28, data: address }],
+        });
+      });
+      expect((await unfurl('https://six.example/')).status).toBe(400);
+    },
+  );
 
   it('never fetches a private redirect target', async () => {
     const seen = network((url) => (url.pathname === '/a' ? redirect('http://169.254.169.254/') : undefined));

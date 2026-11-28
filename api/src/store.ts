@@ -1,28 +1,11 @@
 import { newId } from './crypto';
 import { ApiError } from './errors';
-import type { ItemRow, ListRow } from './lifecycle';
-
-export type ListChanges = Partial<Pick<ListRow, 'title' | 'owner_name' | 'occasion' | 'theme' | 'event_date'>>;
-export type ItemChanges = Partial<
-  Pick<ItemRow, 'url' | 'title' | 'image_url' | 'site_name' | 'site_icon' | 'price' | 'note' | 'starred'>
->;
+import { assignments, MAX_WISHES, type ItemChanges, type ItemRow, type ListRow } from './rows';
 
 const noItem = () => new ApiError('not_found', 'Wish not found');
 
-// Column names come only from the validators' fixed keys, never from the request.
-export function assignments(changes: object) {
-  const entries = Object.entries(changes);
-  return { sql: entries.map(([column]) => `${column} = ?`), values: entries.map(([, value]) => value) };
-}
-
 export function findList(db: D1Database, id: string) {
   return db.prepare('SELECT * FROM lists WHERE id = ?').bind(id).first<ListRow>();
-}
-
-export async function touchList(db: D1Database, list: ListRow, now: Date): Promise<ListRow> {
-  const at = now.toISOString();
-  await db.prepare('UPDATE lists SET last_active_at = ? WHERE id = ?').bind(at, list.id).run();
-  return { ...list, last_active_at: at };
 }
 
 export async function deleteList(db: D1Database, id: string) {
@@ -47,11 +30,13 @@ export async function findItem(db: D1Database, listId: string, itemId: string): 
 }
 
 export async function addItem(db: D1Database, listId: string, fields: ItemChanges & { title: string }) {
+  // The cap is part of the insert so parallel requests cannot pass it together.
   const item = await db
     .prepare(
       `INSERT INTO items (id, list_id, url, title, image_url, site_name, site_icon, price, note, starred, position)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
-         (SELECT COALESCE(MAX(position), -1) + 1 FROM items WHERE list_id = ?2))
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+         (SELECT COALESCE(MAX(position), -1) + 1 FROM items WHERE list_id = ?2)
+       WHERE (SELECT COUNT(*) FROM items WHERE list_id = ?2) < ?11
        RETURNING *`,
     )
     .bind(
@@ -65,9 +50,11 @@ export async function addItem(db: D1Database, listId: string, fields: ItemChange
       fields.price ?? null,
       fields.note ?? null,
       fields.starred ?? 0,
+      MAX_WISHES,
     )
     .first<ItemRow>();
-  return item!;
+  if (!item) throw new ApiError('conflict', 'This list is full');
+  return item;
 }
 
 export async function updateItem(db: D1Database, listId: string, itemId: string, changes: ItemChanges) {
@@ -92,43 +79,12 @@ export async function reorderItems(db: D1Database, listId: string, itemIds: stri
   const fullSet =
     requested.size === itemIds.length && requested.size === current.size && itemIds.every((id) => current.has(id));
   if (!fullSet) throw new ApiError('bad_request', 'itemIds must list every wish exactly once');
+  // The unary plus keeps SQLite off the list index, so each id is one primary key lookup.
   await db
     .prepare(
-      `UPDATE items SET position = (SELECT key FROM json_each(?1) WHERE value = items.id)
-       WHERE list_id = ?2 AND id IN (SELECT value FROM json_each(?1))`,
+      `UPDATE items SET position = wanted.key FROM json_each(?1) AS wanted
+       WHERE items.id = wanted.value AND +items.list_id = ?2`,
     )
     .bind(JSON.stringify(itemIds), listId)
     .run();
-}
-
-export async function claimItem(
-  db: D1Database,
-  listId: string,
-  itemId: string,
-  tokenHash: string,
-  name: string | null,
-) {
-  const { meta } = await db
-    .prepare(
-      `UPDATE items SET claim_token_hash = ?, claim_name = ?
-       WHERE id = ? AND list_id = ? AND claim_token_hash IS NULL`,
-    )
-    .bind(tokenHash, name, itemId, listId)
-    .run();
-  if (meta.changes) return;
-  await findItem(db, listId, itemId);
-  throw new ApiError('conflict', 'Someone is already getting this');
-}
-
-export async function unclaimItem(db: D1Database, listId: string, itemId: string, tokenHash: string) {
-  const { meta } = await db
-    .prepare(
-      `UPDATE items SET claim_token_hash = NULL, claim_name = NULL
-       WHERE id = ? AND list_id = ? AND claim_token_hash = ?`,
-    )
-    .bind(itemId, listId, tokenHash)
-    .run();
-  if (meta.changes) return;
-  await findItem(db, listId, itemId);
-  throw new ApiError('forbidden', 'This claim token does not match');
 }

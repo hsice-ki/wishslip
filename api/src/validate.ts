@@ -1,6 +1,5 @@
 import { ApiError } from './errors';
-import { earliestOpenDate, type ListRow, type NewList } from './lifecycle';
-import type { ItemChanges, ListChanges } from './store';
+import type { ItemChanges, ListChanges, ListRow, NewList } from './rows';
 
 export type Body = Record<string, unknown>;
 
@@ -47,27 +46,23 @@ function webUrl(value: unknown, field: string): string | null {
   if (text === null) return null;
   const url = URL.parse(text);
   if (url?.protocol !== 'http:' && url?.protocol !== 'https:') throw bad(`${field} must be an http or https URL`);
+  // Encoding can lengthen a link, and the stored form must be accepted when sent back.
+  if (url.href.length > 2048) throw bad(`${field} must be at most 2048 characters once encoded`);
   return url.href;
 }
 
-function eventDate(value: unknown, now: Date): string | null {
+// Only the format is checked here; which dates are allowed is a list lifecycle rule.
+function eventDate(value: unknown): string | null {
   if (value === null) return null;
   const parsed = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : null;
   // The round trip rejects dates like 02-30 that Date silently rolls over.
   if (!parsed || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) {
     throw bad('eventDate must be a real date as YYYY-MM-DD');
   }
-  // A past date would end the list at once and show its owner the claims.
-  if (value < earliestOpenDate(now)) throw bad('eventDate cannot be in the past');
-  return value;
+  return parsed.toISOString().slice(0, 10);
 }
 
-export function listChanges(
-  body: Body,
-  kind: ListRow['kind'],
-  now: Date,
-  storedDate?: string | null,
-): ListChanges {
+export function listChanges(body: Body, kind: ListRow['kind']): ListChanges {
   const changes: ListChanges = {};
   if (body.title !== undefined) changes.title = required(body.title, 'title', 80);
   if (body.ownerName !== undefined) changes.owner_name = optionalText(body.ownerName, 'ownerName', 40);
@@ -76,17 +71,14 @@ export function listChanges(
     if (body.occasion != null || body.eventDate != null) throw bad('A main wishlist has no occasion or eventDate');
   } else {
     if (body.occasion !== undefined) changes.occasion = oneOf(body.occasion, 'occasion', OCCASIONS);
-    // Clients resend the stored date with other edits, even after it has passed.
-    if (body.eventDate !== undefined && body.eventDate !== storedDate) {
-      changes.event_date = eventDate(body.eventDate, now);
-    }
+    if (body.eventDate !== undefined) changes.event_date = eventDate(body.eventDate);
   }
   return changes;
 }
 
-export function newList(body: Body, now: Date): NewList {
+export function newList(body: Body): NewList {
   const kind = oneOf(body.kind, 'kind', ['main', 'occasion']) as ListRow['kind'];
-  const changes = listChanges({ ...body, occasion: body.occasion ?? undefined }, kind, now);
+  const changes = listChanges({ ...body, occasion: body.occasion ?? undefined }, kind);
   return {
     kind,
     title: required(body.title, 'title', 80),

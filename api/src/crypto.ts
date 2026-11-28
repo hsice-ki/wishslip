@@ -17,6 +17,13 @@ export async function hashToken(token: string): Promise<string> {
   return base64url(new Uint8Array(digest));
 }
 
+// Constant time, so response timing says nothing about a stored hash.
+export function sameHash(hash: string, stored: string | null): boolean {
+  if (stored === null) return false;
+  const [a, b] = [utf8(hash), utf8(stored)];
+  return a.byteLength === b.byteLength && crypto.subtle.timingSafeEqual(a, b);
+}
+
 export async function hmac(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey('raw', utf8(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return base64url(new Uint8Array(await crypto.subtle.sign('HMAC', key, utf8(message))));
