@@ -137,13 +137,20 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
         <DateField value={date} onChange={setDate} min={localToday()} max={latestDate()} />
       ) : null}
       {kind === 'occasion' ? <Notice text={dateError} /> : null}
-      <Choices
-        label="Theme"
-        value={theme}
-        onChange={setTheme}
-        options={options.map((value) => ({ value, label: themeNames[value] }))}
-      />
-      <ThemeMark theme={theme} />
+      <View style={styles.field}>
+        <Choices
+          label="Theme"
+          value={theme}
+          onChange={setTheme}
+          options={options.map((value) => ({ value, label: themeNames[value] }))}
+        />
+        <View style={styles.inline}>
+          <ThemeMark theme={theme} />
+          <T variant="small" muted style={styles.grow}>
+            This mark shows beside your list title.
+          </T>
+        </View>
+      </View>
       <Notice text={message} />
       <Button kind="primary" label="Create list" busy={busy} onPress={submit} />
     </View>
