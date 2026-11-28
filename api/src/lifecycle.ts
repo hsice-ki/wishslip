@@ -8,6 +8,7 @@ const GRACE_DAYS = 30;
 const INACTIVE_YEARS = 2;
 const MAX_YEARS_AHEAD = 5;
 const CACHE_TTL_MS = DAY_MS;
+const RETRY_WINDOW_MS = 10 * 60_000;
 const CHUNK_SIZE = 500;
 // Free plan allows 50 D1 queries per invocation: 1 select, 5 per batch (retries included), 3 cleanup.
 const MAX_BATCHES = 9;
@@ -91,13 +92,30 @@ export async function createList(
   editTokenHash: string,
   now: Date,
 ): Promise<ListRow> {
-  if (fields.event_date !== null) assertDateRange(fields.event_date, earliestOpenDate(now), now);
   const at = now.toISOString();
+  const retryCutoff = new Date(now.getTime() - RETRY_WINDOW_MS).toISOString();
+  // The same owner and token mean an earlier attempt whose response was lost.
+  const earlierAttempt = (owner: string, token: string, kind: string, cutoff: string) =>
+    `FROM lists WHERE owner_key_hash = ${owner} AND edit_token_hash = ${token} AND kind = ${kind}
+       AND (kind = 'main' OR created_at > ${cutoff})`;
+  const findEarlier = () =>
+    db
+      .prepare(`SELECT * ${earlierAttempt('?1', '?2', '?3', '?4')}`)
+      .bind(ownerKeyHash, editTokenHash, fields.kind, retryCutoff)
+      .first<ListRow>();
+
+  // Looked up before the date check, so a retry that crosses midnight still succeeds.
+  const earlier = await findEarlier();
+  if (earlier) return earlier;
+  if (fields.event_date !== null) assertDateRange(fields.event_date, earliestOpenDate(now), now);
+
+  // The lookup is repeated inside the insert so parallel retries cannot both create a list.
   const created = await db
     .prepare(
       `INSERT INTO lists (id, owner_key_hash, edit_token_hash, kind, title, owner_name, occasion, theme,
          event_date, created_at, updated_at, last_active_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10, ?10
+       WHERE NOT EXISTS (SELECT 1 ${earlierAttempt('?2', '?3', '?4', '?11')})
        ON CONFLICT (owner_key_hash) WHERE kind = 'main' DO NOTHING
        RETURNING *`,
     )
@@ -112,6 +130,7 @@ export async function createList(
       fields.theme,
       fields.event_date,
       at,
+      retryCutoff,
     )
     .first<ListRow>();
   if (created) return created;
@@ -125,6 +144,9 @@ export async function createList(
     .bind(editTokenHash, at, ownerKeyHash)
     .first<ListRow>();
   if (adopted) return adopted;
+
+  const raced = await findEarlier();
+  if (raced) return raced;
 
   throw new ApiError('conflict', 'This device already has a main wishlist');
 }
@@ -289,14 +311,25 @@ export async function moveToMain(
   ownerKeyHash: string,
   mainEditTokenHash: string,
   now: Date,
+  // Only a token the client already saved may claim a token-less main list: a lost reply cannot strand it.
+  adopt = false,
 ) {
   // Moving early would show the owner which wishes are claimed.
   if (!isEnded(list, now)) throw new ApiError('conflict', 'This list has not ended');
   const move = { sourceId: list.id, ownerKeyHash };
-  const [source, created, , moved, , main, left] = await db.batch<{ id: string; n: number }>([
+  const [source, , , , moved, , main, left] = await db.batch<{ id: string; edit_token_hash: string; n: number }>([
     db.prepare('SELECT id FROM lists WHERE id = ?').bind(list.id),
+    db
+      .prepare(
+        `UPDATE lists SET edit_token_hash = ?1, updated_at = ?2, last_active_at = ?2
+         WHERE ?3 AND owner_key_hash = ?4 AND kind = 'main' AND edit_token_hash IS NULL
+           AND EXISTS (SELECT 1 FROM lists WHERE id = ?5)`,
+      )
+      .bind(mainEditTokenHash, now.toISOString(), adopt ? 1 : 0, ownerKeyHash, list.id),
     ...transferStatements(db, [move], { mainEditTokenHash, createIfEmpty: true }, now),
-    db.prepare("SELECT id FROM lists WHERE owner_key_hash = ? AND kind = 'main'").bind(ownerKeyHash),
+    db
+      .prepare("SELECT id, edit_token_hash FROM lists WHERE owner_key_hash = ? AND kind = 'main'")
+      .bind(ownerKeyHash),
     db.prepare('SELECT COUNT(*) AS n FROM items WHERE list_id = ? AND claim_token_hash IS NULL').bind(list.id),
     db
       .prepare('UPDATE lists SET updated_at = ?1, last_active_at = ?1 WHERE id = ?2')
@@ -308,7 +341,8 @@ export async function moveToMain(
     mainListId: main.results[0]!.id,
     moved: moved.meta.changes,
     skipped: left.results[0]!.n,
-    created: created.meta.changes > 0,
+    // True when the main list was created or adopted with this token, now or on an earlier attempt.
+    ownsMain: main.results[0]!.edit_token_hash === mainEditTokenHash,
   };
 }
 

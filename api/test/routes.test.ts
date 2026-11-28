@@ -276,6 +276,178 @@ describe('wishes', () => {
   });
 });
 
+describe('client generated tokens', () => {
+  const post = (ownerKey: string, body: object) =>
+    call('/api/lists', {
+      method: 'POST',
+      headers: { 'x-owner-key': ownerKey },
+      body: { kind: 'occasion', title: 'A', theme: 'plain', ...body },
+    });
+  const listsOf = async (ownerKey: string) =>
+    env.DB.prepare('SELECT count(*) AS n FROM lists WHERE owner_key_hash = ?')
+      .bind(await hashToken(ownerKey))
+      .first('n');
+
+  it.each(['main', 'occasion'])('creates a %s list with the token and replays it on retry', async (kind) => {
+    const [ownerKey, editToken] = [newToken(), newToken()];
+    const first = await post(ownerKey, { kind, editToken });
+    expect(first.status).toBe(201);
+    expect(first.data.editToken).toBe(editToken);
+    const retry = await post(ownerKey, { kind, editToken, title: 'Changed' });
+    expect(retry.status).toBe(201);
+    expect(retry.data).toEqual(first.data);
+    expect(await listsOf(ownerKey)).toBe(1);
+    expect((await call(`/api/lists/${first.data.list.id}`, { token: editToken })).data.role).toBe('owner');
+  });
+
+  it('creates one list for parallel retries', async () => {
+    const [ownerKey, editToken] = [newToken(), newToken()];
+    for (const kind of ['main', 'occasion']) {
+      const results = await Promise.all([1, 2, 3].map(() => post(ownerKey, { kind, editToken })));
+      expect(results.map((r) => r.status)).toEqual([201, 201, 201]);
+      expect(new Set(results.map((r) => r.data.list.id)).size).toBe(1);
+    }
+    expect(await listsOf(ownerKey)).toBe(2);
+  });
+
+  it('replays an occasion list for 10 minutes and a main list at any age', async () => {
+    const [ownerKey, editToken] = [newToken(), newToken()];
+    const occasion = await post(ownerKey, { editToken });
+    const main = await post(ownerKey, { kind: 'main', editToken });
+    const age = async (minutes: number) =>
+      env.DB.prepare('UPDATE lists SET created_at = ? WHERE owner_key_hash = ?')
+        .bind(new Date(Date.now() - minutes * 60_000).toISOString(), await hashToken(ownerKey))
+        .run();
+    await age(9);
+    expect((await post(ownerKey, { editToken })).data.list.id).toBe(occasion.data.list.id);
+    await age(11);
+    expect((await post(ownerKey, { editToken })).data.list.id).not.toBe(occasion.data.list.id);
+    expect((await post(ownerKey, { kind: 'main', editToken })).data.list.id).toBe(main.data.list.id);
+  });
+
+  it('replays a retry whose date has since become too old', async () => {
+    const [ownerKey, editToken] = [newToken(), newToken()];
+    const first = await post(ownerKey, { editToken, eventDate: daysFromNow(-1) });
+    const retry = await post(ownerKey, { editToken, eventDate: daysFromNow(-2) });
+    expect(retry.status).toBe(201);
+    expect(retry.data.list.id).toBe(first.data.list.id);
+  });
+
+  it('does not replay for another owner key or another token', async () => {
+    const [ownerKey, editToken] = [newToken(), newToken()];
+    const first = await post(ownerKey, { kind: 'main', editToken });
+    expect((await post(ownerKey, { kind: 'main', editToken: newToken() })).status).toBe(409);
+    const other = await post(newToken(), { kind: 'main', editToken });
+    expect(other.data.list.id).not.toBe(first.data.list.id);
+  });
+
+  it.each(['short', 'x'.repeat(44), '!'.repeat(43), 5])('rejects the token %s', async (editToken) => {
+    expect((await post(newToken(), { editToken })).status).toBe(400);
+    const list = await makeList();
+    await setEventDate(list.id, daysFromNow(-2));
+    const move = await call(`/api/lists/${list.id}/move-to-main`, {
+      method: 'POST',
+      token: list.token,
+      headers: { 'x-owner-key': list.ownerKey },
+      body: { mainEditToken: editToken },
+    });
+    expect(move.status).toBe(400);
+  });
+
+  const ended = async (ownerKey = newToken()) => {
+    const list = await makeList({}, ownerKey);
+    await makeItem(list);
+    await setEventDate(list.id, daysFromNow(-2));
+    return list;
+  };
+  const move = (list: { id: string; token: string; ownerKey: string }, body?: object) =>
+    call(`/api/lists/${list.id}/move-to-main`, {
+      method: 'POST',
+      token: list.token,
+      headers: { 'x-owner-key': list.ownerKey },
+      body,
+    });
+  const roleOf = async (id: string, token: string) => (await call(`/api/lists/${id}`, { token })).status;
+
+  it('creates the main list with mainEditToken, and a create retry finds it', async () => {
+    const mainEditToken = newToken();
+    const list = await ended();
+    const result = await move(list, { mainEditToken });
+    expect(result.data.mainEditToken).toBe(mainEditToken);
+    expect(await roleOf(result.data.mainListId, mainEditToken)).toBe(200);
+    const recovered = await post(list.ownerKey, { kind: 'main', editToken: mainEditToken });
+    expect(recovered.data.list.id).toBe(result.data.mainListId);
+  });
+
+  it('adopts a token-less main list only with a token the client sent', async () => {
+    const list = await ended();
+    const created = await move(list);
+    const mainId = created.data.mainListId;
+    await env.DB.prepare('UPDATE lists SET edit_token_hash = NULL WHERE id = ?').bind(mainId).run();
+
+    const without = await move(await ended(list.ownerKey));
+    expect(without.data).not.toHaveProperty('mainEditToken');
+
+    const mainEditToken = newToken();
+    const adopted = await move(await ended(list.ownerKey), { mainEditToken });
+    expect(adopted.data).toMatchObject({ mainListId: mainId, mainEditToken });
+    expect(await roleOf(mainId, mainEditToken)).toBe(200);
+
+    const late = await move(await ended(list.ownerKey), { mainEditToken: newToken() });
+    expect(late.data).not.toHaveProperty('mainEditToken');
+    expect(await roleOf(mainId, mainEditToken)).toBe(200);
+  });
+
+  it('uses mainEditToken when POST adopts a token-less main list', async () => {
+    const list = await ended();
+    const mainId = (await move(list)).data.mainListId;
+    await env.DB.prepare('UPDATE lists SET edit_token_hash = NULL WHERE id = ?').bind(mainId).run();
+    const editToken = newToken();
+    const adopted = await post(list.ownerKey, { kind: 'main', editToken });
+    expect(adopted.data).toMatchObject({ editToken, list: { id: mainId } });
+    expect(await roleOf(mainId, editToken)).toBe(200);
+  });
+});
+
+describe('edit links as wishes', () => {
+  const links = [
+    'https://wishslip.test/e/abc#secret',
+    'http://WISHSLIP.test./e/abc',
+    'https://wishslip.test:8443/e/abc',
+    'https://wishslip.test/x/../e/abc',
+  ];
+
+  it.each(links)('refuses %s on add, edit and unfurl', async (url) => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    const base = `/api/lists/${list.id}/items`;
+    const results = [
+      await call(base, { method: 'POST', token: list.token, body: { title: 'x', url } }),
+      await call(`${base}/${item}`, { method: 'PATCH', token: list.token, body: { url } }),
+      await call('/api/unfurl', { method: 'POST', body: { url } }),
+    ];
+    for (const result of results) {
+      expect(result.status).toBe(400);
+      expect(errorCode(result)).toBe('bad_request');
+      expect(result.text).not.toContain('secret');
+    }
+    expect((await call(`/api/lists/${list.id}`)).data.items).toHaveLength(1);
+  });
+
+  it.each(['https://shop.example/e/abc', 'https://wishslip.test/l/abc', 'https://wishslip.test/eggs'])(
+    'allows %s',
+    async (url) => {
+      const list = await makeList();
+      const result = await call(`/api/lists/${list.id}/items`, {
+        method: 'POST',
+        token: list.token,
+        body: { title: 'x', url },
+      });
+      expect(result.status).toBe(201);
+    },
+  );
+});
+
 describe('wish limits', () => {
   const fill = (listId: string, total: number, prefix: string) =>
     env.DB.prepare(

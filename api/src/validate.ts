@@ -40,6 +40,20 @@ function oneOf(value: unknown, field: string, allowed: string[]): string {
   return value;
 }
 
+export function optionalToken(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || !/^[\w-]{43}$/.test(value)) throw bad(`${field} must be 32 bytes as base64url`);
+  return value;
+}
+
+// Wishes are visible to everyone with the share link, so an edit link must never become one.
+export function rejectEditLink(url: URL, appUrl: string): void {
+  const host = (link: URL) => link.hostname.replace(/\.+$/, '');
+  if (host(url) === host(new URL(appUrl)) && url.pathname.startsWith('/e/')) {
+    throw bad('An edit link cannot be used as a wish link');
+  }
+}
+
 // Rejects other schemes so a stored link can never run script when the app opens it.
 function webUrl(value: unknown, field: string): string | null {
   const text = optionalText(value, field, 2048);
@@ -89,10 +103,11 @@ export function newList(body: Body): NewList {
   };
 }
 
-export function itemChanges(body: Body): ItemChanges {
+export function itemChanges(body: Body, appUrl: string): ItemChanges {
   const changes: ItemChanges = {};
   if (body.title !== undefined) changes.title = required(body.title, 'title', 200);
   if (body.url !== undefined) changes.url = webUrl(body.url, 'url');
+  if (changes.url) rejectEditLink(new URL(changes.url), appUrl);
   if (body.imageUrl !== undefined) changes.image_url = webUrl(body.imageUrl, 'imageUrl');
   if (body.siteIcon !== undefined) changes.site_icon = webUrl(body.siteIcon, 'siteIcon');
   if (body.siteName !== undefined) changes.site_name = optionalText(body.siteName, 'siteName', 200);
@@ -105,8 +120,8 @@ export function itemChanges(body: Body): ItemChanges {
   return changes;
 }
 
-export function newItem(body: Body) {
-  return { ...itemChanges(body), title: required(body.title, 'title', 200) };
+export function newItem(body: Body, appUrl: string) {
+  return { ...itemChanges(body, appUrl), title: required(body.title, 'title', 200) };
 }
 
 export function itemIds(body: Body): string[] {

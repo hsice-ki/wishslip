@@ -10,7 +10,7 @@ Hono on Cloudflare Workers, D1 (SQLite). Base path `/api`. JSON in and out. The 
 | `X-Owner-Key: <ownerKey>` | Device owner key. Sent when creating lists and when moving wishes to the main wishlist. |
 | `X-Claim-Token: <claimToken>` | Undo a claim. |
 
-Tokens are 32 random bytes, base64url. The server stores only SHA-256 hashes of edit tokens, owner keys, and claim tokens. IDs (`listId`, `itemId`) are 16 random bytes base64url (22 chars).
+Tokens are 32 random bytes, base64url. Clients generate edit tokens themselves and save them on the device before sending (`editToken` on `POST /api/lists`, `mainEditToken` on move-to-main), so a lost response or failed storage never strands a list. Retrying a create with the same owner key and token is idempotent: the server returns `201` with the existing list when the token hash matches. If a client omits the token, the server generates one. The server stores only SHA-256 hashes of edit tokens, owner keys, and claim tokens. IDs (`listId`, `itemId`) are 16 random bytes base64url (22 chars).
 
 ## Types
 
@@ -76,6 +76,8 @@ Errors: `{ error: { code, message } }` with codes `bad_request`, `unauthorized`,
 Claims on an ended list return `409`. A list holds at most 500 wishes (`409` "This list is full"). If move-to-main cannot fit every unclaimed wish, it moves what fits, returns `{ mainListId, moved, skipped }`, and keeps the occasion list.
 
 CORS: allowed only for `http://localhost:<port>` and `http://127.0.0.1:<port>` (local Expo web dev).
+
+Wish URLs pointing at this app's own `/e/` path are rejected with `400`, so an edit link can never be published as a wish.
 
 ## Unfurl rules
 

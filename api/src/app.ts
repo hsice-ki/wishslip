@@ -83,8 +83,9 @@ app.use(
 app.post('/api/lists', async (c) => {
   const now = new Date();
   const owner = await ownerKeyHash(c);
-  const fields = validate.newList(await validate.readBody(c.req.raw));
-  const editToken = newToken();
+  const body = await validate.readBody(c.req.raw);
+  const fields = validate.newList(body);
+  const editToken = validate.optionalToken(body.editToken, 'editToken') ?? newToken();
   const list = await createList(c.env.DB, fields, owner, await hashToken(editToken), now);
   return c.json({ list: toList(list, now), editToken }, 201);
 });
@@ -126,21 +127,24 @@ app.post('/api/lists/:id/move-to-main', async (c) => {
   const now = new Date();
   const list = await ownedList(c, now);
   const owner = await ownerKeyHash(c);
-  const mainEditToken = newToken();
-  const { mainListId, moved, skipped, created } = await moveToMain(
+  const body = await validate.readBody(c.req.raw, true);
+  const clientToken = validate.optionalToken(body.mainEditToken, 'mainEditToken');
+  const mainEditToken = clientToken ?? newToken();
+  const { mainListId, moved, skipped, ownsMain } = await moveToMain(
     c.env.DB,
     list,
     owner,
     await hashToken(mainEditToken),
     now,
+    clientToken !== null,
   );
-  return c.json({ mainListId, moved, skipped, ...(created && { mainEditToken }) });
+  return c.json({ mainListId, moved, skipped, ...(ownsMain && { mainEditToken }) });
 });
 
 app.post('/api/lists/:id/items', async (c) => {
   const now = new Date();
   const list = await ownedList(c, now);
-  const fields = validate.newItem(await validate.readBody(c.req.raw));
+  const fields = validate.newItem(await validate.readBody(c.req.raw), c.req.url);
   const item = await store.addItem(c.env.DB, list.id, fields);
   await touchList(c.env.DB, list, now, true);
   return c.json({ item: toItem(item, list, 'owner', now) }, 201);
@@ -149,7 +153,7 @@ app.post('/api/lists/:id/items', async (c) => {
 app.patch('/api/lists/:id/items/:itemId', async (c) => {
   const now = new Date();
   const list = await ownedList(c, now);
-  const changes = validate.itemChanges(await validate.readBody(c.req.raw));
+  const changes = validate.itemChanges(await validate.readBody(c.req.raw), c.req.url);
   const item = await store.updateItem(c.env.DB, list.id, c.req.param('itemId'), changes);
   await touchList(c.env.DB, list, now, Object.keys(changes).length > 0);
   return c.json({ item: toItem(item, list, 'owner', now) });
@@ -193,6 +197,7 @@ app.post('/api/unfurl', async (c) => {
   const body = await validate.readBody(c.req.raw);
   const url = typeof body.url === 'string' && body.url.length <= 2048 ? URL.parse(body.url.trim()) : null;
   if (!url) throw new ApiError('bad_request', 'url must be a valid link');
+  validate.rejectEditLink(url, c.req.url);
   try {
     return c.json(await unfurl(c.env.DB, url, new Date()));
   } catch (error) {
