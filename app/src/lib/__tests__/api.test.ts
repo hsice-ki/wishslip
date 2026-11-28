@@ -25,13 +25,13 @@ const call = () => {
 type Case = [string, () => Promise<unknown>, string, string, object?, object?];
 
 const cases: Case[] = [
-  ['createList', () => api.createList('key', { kind: 'main', title: 'T', theme: 'plain' }), 'POST', '/lists', { 'X-Owner-Key': 'key' }, { kind: 'main', title: 'T', theme: 'plain' }],
+  ['createList', () => api.createList('key', { kind: 'main', title: 'T', theme: 'plain', editToken: 'et' }), 'POST', '/lists', { 'X-Owner-Key': 'key' }, { kind: 'main', title: 'T', theme: 'plain', editToken: 'et' }],
   ['getList as viewer', () => api.getList('L'), 'GET', '/lists/L'],
   ['getList as owner', () => api.getList('L', 'tok'), 'GET', '/lists/L', { Authorization: 'Bearer tok' }],
   ['updateList', () => api.updateList('L', 'tok', { title: 'N' }), 'PATCH', '/lists/L', { Authorization: 'Bearer tok' }, { title: 'N' }],
   ['deleteList', () => api.deleteList('L', 'tok'), 'DELETE', '/lists/L', { Authorization: 'Bearer tok' }],
   ['keepList', () => api.keepList('L', 'tok'), 'POST', '/lists/L/keep', { Authorization: 'Bearer tok' }],
-  ['moveToMain', () => api.moveToMain('L', 'tok', 'key'), 'POST', '/lists/L/move-to-main', { Authorization: 'Bearer tok', 'X-Owner-Key': 'key' }],
+  ['moveToMain', () => api.moveToMain('L', 'tok', 'key', 'mt'), 'POST', '/lists/L/move-to-main', { Authorization: 'Bearer tok', 'X-Owner-Key': 'key' }, { mainEditToken: 'mt' }],
   ['addItem', () => api.addItem('L', 'tok', { title: 'W' }), 'POST', '/lists/L/items', { Authorization: 'Bearer tok' }, { title: 'W' }],
   ['updateItem', () => api.updateItem('L', 'I', 'tok', { starred: true }), 'PATCH', '/lists/L/items/I', { Authorization: 'Bearer tok' }, { starred: true }],
   ['deleteItem', () => api.deleteItem('L', 'I', 'tok'), 'DELETE', '/lists/L/items/I', { Authorization: 'Bearer tok' }],

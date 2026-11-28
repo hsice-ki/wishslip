@@ -4,36 +4,50 @@ import { View } from 'react-native';
 import { Button, Choices, Field, Notice, styles, T } from './ui';
 import { WishPicture } from './WishCard';
 import { api, ApiError, errorMessage } from '@/lib/api';
+import { webOrigin } from '@/lib/links';
+import { createLookup, filledIn, relinked, startDraft, typed } from '@/lib/lookup';
+import type { Field as DraftField } from '@/lib/lookup';
 import type { Item, ItemInput } from '@/lib/types';
-import { toHttpUrl } from '@/lib/wishes';
+import { isEditLink, toHttpUrl } from '@/lib/wishes';
+
+const EDIT_LINK =
+  'That is an edit link. Anyone who sees it could change your list, so it cannot go on a wish. Open it from Settings instead.';
 
 type Props = {
   initial?: Partial<Item>;
   submitLabel: string;
+  /** Holds the button until the screen is ready to save. */
+  blocked?: boolean;
   /** Throws to keep the form open with an error. */
   onSubmit: (input: ItemInput) => Promise<void>;
 };
 
-export function WishForm({ initial, submitLabel, onSubmit }: Props) {
+export function WishForm({ initial, submitLabel, onSubmit, blocked }: Props) {
   const [url, setUrl] = useState(initial?.url ?? '');
-  const [title, setTitle] = useState(initial?.title ?? '');
-  const [imageUrl, setImageUrl] = useState(initial?.imageUrl ?? '');
-  const [price, setPrice] = useState(initial?.price ?? '');
-  const [siteName, setSiteName] = useState(initial?.siteName ?? '');
-  const [siteIcon, setSiteIcon] = useState(initial?.siteIcon ?? '');
+  const [draft, setDraft] = useState(() => startDraft(initial ?? {}));
+  const { title, imageUrl, price, siteName, siteIcon } = draft.values;
+  const set = (field: DraftField) => (value: string) => setDraft((d) => typed(d, field, value));
   const [note, setNote] = useState(initial?.note ?? '');
   const [starred, setStarred] = useState(initial?.starred ?? false);
   const [filling, setFilling] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
-  // The link the current details came from, so each link is looked up once.
-  const filled = useRef(initial?.id ? (initial.url ?? '') : '');
-  const latest = useRef('');
-  // The link whose looked-up details are in the form now.
-  const shown = useRef(initial?.id ? (initial.url ?? '') : '');
+  // The link already looked up, so each one is asked for once.
+  const filled = useRef(initial?.id ? (toHttpUrl(initial.url ?? '') ?? '') : '');
+  const requests = useRef(0);
+  const [lookup] = useState(() => createLookup(api.unfurl));
+
+  function changeUrl(value: string) {
+    setUrl(value);
+    lookup.changed(value);
+    setDraft((d) => relinked(d, value));
+    if ((toHttpUrl(value) ?? value) !== filled.current) filled.current = '';
+  }
 
   async function fill(value: string) {
+    // Checked first, so the secret never leaves the device.
+    if (isEditLink(value, webOrigin())) return setMessage(EDIT_LINK);
     const link = toHttpUrl(value);
     if (!link) {
       if (value.trim()) setMessage('That link does not look right. Paste a web address from a shop.');
@@ -41,35 +55,27 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
     }
     if (link === filled.current) return;
     filled.current = link;
-    latest.current = link;
     setUrl(link);
+    setDraft((d) => relinked(d, link));
+    const mine = ++requests.current;
     setFilling(true);
     setMessage(null);
-    try {
-      const found = await api.unfurl(link);
-      if (latest.current !== link) return;
-      // Details from another link are cleared; anything typed by hand stays.
-      const replacing = !!shown.current && shown.current !== link;
-      shown.current = link;
-      const next = (value: string | null, max: number) => (typed: string) =>
-        value ? value.slice(0, max) : replacing ? '' : typed;
-      if (found.title) setTitle(found.title.slice(0, 200));
-      setImageUrl(next(found.imageUrl, 2048));
-      setPrice(next(found.price, 100));
-      setSiteName(next(found.siteName, 200));
-      setSiteIcon(next(found.siteIcon, 2048));
-      if (!found.title) setMessage('The shop did not share the details. Fill them in below.');
-    } catch (error) {
-      if (latest.current !== link) return;
-      filled.current = '';
-      const reason =
-        error instanceof ApiError && error.code === 'bad_request'
-          ? 'Wishslip cannot open that link.'
-          : errorMessage(error);
-      setMessage(`Could not read that page. ${reason} You can fill in the details below.`);
-    } finally {
-      if (latest.current === link) setFilling(false);
+    const result = await lookup.run(link);
+    if (mine === requests.current) setFilling(false);
+    if (!result) return;
+    if ('found' in result) {
+      setDraft((d) => filledIn(d, result.found));
+      if (!result.found.title) {
+        setMessage('The shop did not share the details. Fill them in below.');
+      }
+      return;
     }
+    filled.current = '';
+    const reason =
+      result.error instanceof ApiError && result.error.code === 'bad_request'
+        ? 'Wishslip cannot open that link.'
+        : errorMessage(result.error);
+    setMessage(`Could not read that page. ${reason} You can fill in the details below.`);
   }
 
   useEffect(() => {
@@ -79,6 +85,8 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
   }, []);
 
   async function submit() {
+    const entered = [url, title, price, imageUrl, siteName, siteIcon, note];
+    if (entered.some((value) => isEditLink(value, webOrigin()))) return setSaveError(EDIT_LINK);
     const link = url.trim() ? toHttpUrl(url) : null;
     const image = imageUrl.trim() ? toHttpUrl(imageUrl) : null;
     const icon = siteIcon.trim() ? toHttpUrl(siteIcon) : null;
@@ -121,8 +129,8 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
         onChangeText={(value) => {
           // A jump of many characters is a paste, so look it up right away.
           const pasted = value.length - url.length > 8;
-          setUrl(value);
-          if (pasted && toHttpUrl(value)) fill(value);
+          changeUrl(value);
+          if (pasted && (toHttpUrl(value) || isEditLink(value, webOrigin()))) fill(value);
         }}
         onBlur={() => fill(url)}
         onSubmitEditing={() => fill(url)}
@@ -136,8 +144,8 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
         fill(url);
       }} disabled={!url.trim()} />
       <Notice text={message} />
-      <Field label="Title" value={title} onChangeText={setTitle} maxLength={200} />
-      <Field label="Price" value={price} onChangeText={setPrice} placeholder="As the shop shows it" maxLength={100} />
+      <Field label="Title" value={title} onChangeText={set('title')} maxLength={200} />
+      <Field label="Price" value={price} onChangeText={set('price')} placeholder="As the shop shows it" maxLength={100} />
       <View style={{ width: 160 }}>
         <WishPicture wish={{ title, imageUrl, siteIcon, siteName }} />
       </View>
@@ -145,16 +153,16 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
         label="Picture link"
         hint={imageUrl ? undefined : 'Paste an image address to add a picture.'}
         value={imageUrl}
-        onChangeText={setImageUrl}
+        onChangeText={set('imageUrl')}
         autoCapitalize="none"
         autoCorrect={false}
         inputMode="url"
       />
-      <Field label="Shop name" value={siteName} onChangeText={setSiteName} maxLength={200} />
+      <Field label="Shop name" value={siteName} onChangeText={set('siteName')} maxLength={200} />
       <Field
         label="Site icon link"
         value={siteIcon}
-        onChangeText={setSiteIcon}
+        onChangeText={set('siteIcon')}
         autoCapitalize="none"
         autoCorrect={false}
         inputMode="url"
@@ -178,7 +186,7 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
       />
       <View style={styles.section}>
         <Notice text={saveError} />
-        <Button kind="primary" label={submitLabel} busy={saving} disabled={filling} onPress={submit} />
+        <Button kind="primary" label={submitLabel} busy={saving} disabled={filling || blocked} onPress={submit} />
         {filling ? <T variant="small" muted>Reading the shop page…</T> : null}
       </View>
     </View>

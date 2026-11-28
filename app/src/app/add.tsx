@@ -1,14 +1,16 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useState } from 'react';
 
-import { Choices, ErrorState, Loading, Screen, T } from '@/components/ui';
+import { Button, Choices, ErrorState, Loading, Notice, Screen, T } from '@/components/ui';
 import { WishForm } from '@/components/WishForm';
 import { api, errorMessage } from '@/lib/api';
-import { ensureMainList } from '@/lib/owner';
+import { flash } from '@/lib/flash';
+import { loadAddChoices } from '@/lib/home';
+import { queued } from '@/lib/queue';
 import { storage } from '@/lib/storage';
 import type { ItemInput } from '@/lib/types';
 import { useLoad } from '@/lib/useLoad';
-import { findUrl } from '@/lib/wishes';
+import { findUrl, homeTitle } from '@/lib/wishes';
 
 /** Where a link shared from another app lands. */
 export default function AddWish() {
@@ -18,28 +20,22 @@ export default function AddWish() {
 }
 
 function Add({ url, title }: { url: string; title: string }) {
+  const navigation = useNavigation();
   const [choice, setChoice] = useState<string | null>(null);
-  const { data, error, loading, reload } = useLoad(async () => {
-    let mainError: unknown = null;
-    await ensureMainList().catch((e) => void (mainError = e));
-    const ids = await storage.ownedListIds();
-    const results = await Promise.allSettled(
-      ids.map(async (id) => api.getList(id, await storage.editToken(id))),
-    );
-    const lists = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value.list] : []));
-    if (!lists.length) {
-      const failed = results.find((r) => r.status === 'rejected');
-      throw mainError ?? failed?.reason;
-    }
-    return { lists: lists.sort((a) => (a.kind === 'main' ? -1 : 1)) };
-  });
+  const { data, error, loading, reload } = useLoad(loadAddChoices);
 
-  const listId = choice ?? data?.lists[0]?.id;
+  const listId = choice ?? data?.preselected ?? null;
+  // A main wishlist that failed to load still counts, so another one keeps its label.
+  const missing = data?.mainId && !data.preselected ? 1 : 0;
+  const mains = (data?.lists.filter((l) => l.kind === 'main').length ?? 0) + missing;
 
   async function submit(input: ItemInput) {
-    const token = await storage.editToken(listId!);
-    await api.addItem(listId!, token!, input);
-    router.replace({ pathname: '/l/[id]', params: { id: listId!, message: 'Wish added' } });
+    const id = listId!;
+    const token = await storage.editToken(id);
+    await queued(id, () => api.addItem(id, token!, input));
+    if (!navigation.isFocused()) return;
+    flash(id, 'Wish added');
+    router.replace({ pathname: '/l/[id]', params: { id } });
   }
 
   return (
@@ -56,13 +52,33 @@ function Add({ url, title }: { url: string; title: string }) {
         )
       ) : (
         <>
+          <Notice
+            text={
+              data.unsaved
+                ? 'This device would not save your edit rights. Open your wishlist and copy the edit link now.'
+                : data.problem
+                  ? `Some lists did not load. ${errorMessage(data.problem)}`
+                  : null
+            }
+          >
+            {data.problem ? <Button label="Try again" onPress={reload} /> : null}
+          </Notice>
           <Choices
             label="Add to"
-            value={listId!}
+            value={listId ?? ''}
             onChange={setChoice}
-            options={data.lists.map((l) => ({ value: l.id, label: l.title }))}
+            options={data.lists.map((l) => ({
+              value: l.id,
+              label: homeTitle(l, data.ownMainId ?? data.mainId, mains),
+            }))}
           />
-          <WishForm initial={{ url, title }} submitLabel="Add a wish" onSubmit={submit} />
+          {listId ? null : <T>Choose a list for this wish.</T>}
+          <WishForm
+            initial={{ url, title }}
+            submitLabel="Add a wish"
+            onSubmit={submit}
+            blocked={!listId}
+          />
         </>
       )}
     </Screen>

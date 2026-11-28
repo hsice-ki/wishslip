@@ -40,7 +40,8 @@ const MESSAGES: Record<ErrorCode, string> = {
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return MESSAGES[error.code];
   // Matched by name so the API client does not depend on device storage.
-  if (error instanceof Error && error.name === 'EditKeyError') return error.message;
+  const device = ['EditKeyError', 'EditSaveError'];
+  if (error instanceof Error && device.includes(error.name)) return error.message;
   return MESSAGES.unknown;
 }
 
@@ -100,8 +101,8 @@ export type ListPatch = Partial<
 >;
 
 export const api = {
-  createList: (ownerKey: string, body: NewList) =>
-    request<{ list: List; editToken: string }>('/lists', {
+  createList: (ownerKey: string, body: NewList & { editToken: string }) =>
+    request<{ list: List; editToken?: string }>('/lists', {
       method: 'POST',
       body,
       headers: { 'X-Owner-Key': ownerKey },
@@ -117,10 +118,14 @@ export const api = {
       method: 'POST',
       headers: bearer(editToken),
     }),
-  moveToMain: (id: string, editToken: string, ownerKey: string) =>
+  moveToMain: (id: string, editToken: string, ownerKey: string, mainEditToken: string) =>
     request<{ mainListId: string; moved: number; skipped?: number; mainEditToken?: string }>(
       `${listPath(id)}/move-to-main`,
-      { method: 'POST', headers: { ...bearer(editToken), 'X-Owner-Key': ownerKey } },
+      {
+        method: 'POST',
+        body: { mainEditToken },
+        headers: { ...bearer(editToken), 'X-Owner-Key': ownerKey },
+      },
     ),
   addItem: (id: string, editToken: string, body: ItemInput) =>
     request<{ item: Item }>(`${listPath(id)}/items`, {

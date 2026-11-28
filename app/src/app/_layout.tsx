@@ -7,13 +7,14 @@ import {
 import { router, Stack } from 'expo-router';
 import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
 import { useEffect } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, Text, useColorScheme, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { installWebStyles } from '@/components/theming';
+import { apiOrigin } from '@/lib/api';
+import { shareRoute } from '@/lib/share';
 import { base } from '@/lib/theme';
-import { findUrl } from '@/lib/wishes';
 
 installWebStyles();
 
@@ -23,7 +24,8 @@ export default function Layout() {
     HankenGrotesk_500Medium,
     HankenGrotesk_600SemiBold,
   });
-  const ground = base[useColorScheme() === 'dark' ? 'dark' : 'light'].ground;
+  const { ground, ink } = base[useColorScheme() === 'dark' ? 'dark' : 'light'];
+  if (Platform.OS !== 'web' && !apiOrigin()) return <MissingServer ground={ground} ink={ink} />;
   // A font that fails to load falls back to the system font rather than a blank screen.
   if (!loaded && !error) return null;
   return (
@@ -38,15 +40,24 @@ export default function Layout() {
   );
 }
 
-/** Opens Add a wish when another app shares a link into Wishslip. */
+/** Opens Add a wish, or an edit link, when another app shares into Wishslip. */
 function ShareTarget() {
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
   useEffect(() => {
     if (!hasShareIntent) return;
-    const url = findUrl(shareIntent.webUrl ?? shareIntent.text ?? '');
-    const title = shareIntent.meta?.title ?? (url ? '' : (shareIntent.text ?? ''));
-    router.push({ pathname: '/add', params: { url: url ?? '', title: title.slice(0, 200) } });
+    router.push(shareRoute(shareIntent));
     resetShareIntent();
   }, [hasShareIntent, shareIntent, resetShareIntent]);
   return null;
+}
+
+/** A native build without a server address would only produce broken requests and links. */
+function MissingServer({ ground, ink }: { ground: string; ink: string }) {
+  return (
+    <View role="alert" style={{ flex: 1, justifyContent: 'center', padding: 16, backgroundColor: ground }}>
+      <Text style={{ color: ink, fontSize: 16 }}>
+        This build has no server address. Set EXPO_PUBLIC_API_URL and build Wishslip again.
+      </Text>
+    </View>
+  );
 }

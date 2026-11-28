@@ -3,44 +3,25 @@ import { Pressable, View } from 'react-native';
 
 import { ThemeMark } from '@/components/ThemeMark';
 import { useTheme } from '@/components/theming';
-import { Button, Empty, ErrorState, Loading, pointer, Screen, styles, T } from '@/components/ui';
-import { api, ApiError, errorMessage, isGone } from '@/lib/api';
-import { ensureMainList, MAIN_ELSEWHERE } from '@/lib/owner';
-import { EditKeyError, storage } from '@/lib/storage';
+import {
+  Button,
+  Empty,
+  ErrorState,
+  Loading,
+  Notice,
+  pointer,
+  Screen,
+  styles,
+  T,
+} from '@/components/ui';
+import { ApiError, errorMessage, isGone } from '@/lib/api';
+import { loadHome } from '@/lib/home';
+import type { Owned } from '@/lib/home';
+import { forgetList, isEditKeyError, MAIN_ELSEWHERE } from '@/lib/owner';
 import type { SavedList } from '@/lib/storage';
-import type { ListData, Theme } from '@/lib/types';
+import type { Theme } from '@/lib/types';
 import { useLoad } from '@/lib/useLoad';
 import { formatDate, homeTitle, wishCount } from '@/lib/wishes';
-
-type Owned = { id: string; data?: ListData; error?: unknown };
-
-async function loadOwned(): Promise<Owned[]> {
-  const ids = await storage.ownedListIds();
-  return Promise.all(
-    ids.map(async (id) => {
-      try {
-        // Fetching with the token also counts as activity, so lists in use do not expire.
-        return { id, data: await api.getList(id, await storage.editToken(id)) };
-      } catch (error) {
-        return { id, error };
-      }
-    }),
-  );
-}
-
-async function loadHome() {
-  let mainError: unknown = null;
-  const ensure = () => ensureMainList().catch((error) => void (mainError = error));
-  await ensure();
-  let owned = await loadOwned();
-  const mainId = await storage.mainListId();
-  if (owned.some((o) => o.id === mainId && isGone(o.error))) {
-    await storage.forgetList(mainId!);
-    await ensure();
-    owned = await loadOwned();
-  }
-  return { owned, friends: await storage.friends(), mainId: await storage.mainListId(), mainError };
-}
 
 export default function Home() {
   return (
@@ -85,6 +66,13 @@ function HomeBody() {
   return (
     <>
       {header}
+      <Notice
+        text={
+          data.unsaved
+            ? 'This device would not save your edit rights. Open your wishlist and copy the edit link now.'
+            : null
+        }
+      />
       <View style={styles.section}>
         <T variant="heading">Main wishlist</T>
         {mains.map((o) => (
@@ -92,7 +80,11 @@ function HomeBody() {
             key={o.id}
             owned={o}
             onRetry={reload}
-            title={o.data ? homeTitle(o.data.list, data.mainId, mains.length) : undefined}
+            title={
+              o.data
+                ? homeTitle(o.data.list, data.ownMainId ?? data.mainId, mains.length)
+                : undefined
+            }
           />
         ))}
         {data.mainError ? (
@@ -105,7 +97,7 @@ function HomeBody() {
             }
             onRetry={elsewhere ? undefined : reload}
           >
-            {elsewhere || data.mainError instanceof EditKeyError ? <OpenEditLink /> : null}
+            {elsewhere || isEditKeyError(data.mainError) ? <OpenEditLink /> : null}
           </ErrorState>
         ) : null}
       </View>
@@ -165,12 +157,12 @@ function OwnedRow({
           <Button
             label="Remove from this device"
             onPress={async () => {
-              await storage.forgetList(id);
+              await forgetList(id);
               onRetry();
             }}
           />
         ) : null}
-        {error instanceof EditKeyError ? <OpenEditLink /> : null}
+        {isEditKeyError(error) ? <OpenEditLink /> : null}
       </ErrorState>
     );
   }

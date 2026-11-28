@@ -4,7 +4,7 @@ import { Linking, Platform, Share } from 'react-native';
 import { apiOrigin } from './api';
 import { toHttpUrl } from './wishes';
 
-const webOrigin = () => (Platform.OS === 'web' ? window.location.origin : apiOrigin());
+export const webOrigin = () => (Platform.OS === 'web' ? window.location.origin : apiOrigin());
 
 export const shareLink = (listId: string) => `${webOrigin()}/l/${listId}`;
 export const editLink = (listId: string, token: string) => `${webOrigin()}/e/${listId}#${token}`;

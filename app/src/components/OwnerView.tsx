@@ -12,14 +12,16 @@ import { Button, Empty, Notice, pointer, Sheet, styles, T } from './ui';
 import { columnsFor, GRID_GAP, WishCard } from './WishCard';
 import { WishForm } from './WishForm';
 import { api, errorMessage } from '@/lib/api';
+import { flash, takeFlash } from '@/lib/flash';
 import { copy, editLink, shareList } from '@/lib/links';
-import { storage } from '@/lib/storage';
+import { deleteList, moveToMain } from '@/lib/owner';
+import type { Outcome } from '@/lib/owner';
+import { queued } from '@/lib/queue';
 import type { Item, ItemInput, List, ListData } from '@/lib/types';
 import {
   applyOrder,
   expiresSoon,
   formatDate,
-  moveMessage,
   moveWish,
   visibleItems,
 } from '@/lib/wishes';
@@ -30,15 +32,14 @@ type Props = {
   setData: (change: (data: ListData) => ListData) => void;
   reload: () => void;
   scrollRef: AnimatedRef<Animated.ScrollView>;
-  initialMessage: string | null;
 };
 
-export function OwnerView({ data, token, setData, reload, scrollRef, initialMessage }: Props) {
+export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
   const { list } = data;
   const items = visibleItems(list, data.items, 'owner');
   const columns = columnsFor(useWindowDimensions().width);
   const ended = list.kind === 'occasion' && list.ended;
-  const [message, setMessage] = useState(initialMessage);
+  const [message, setMessage] = useState(() => takeFlash(list.id));
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [endingOpen, setEndingOpen] = useState(true);
@@ -48,20 +49,23 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
   const setItems = (change: (items: Item[]) => Item[]) =>
     setData((d) => ({ ...d, items: change(d.items) }));
 
+  // One write at a time per list, so a slow request cannot overtake a newer one.
+  const write = <R,>(task: () => Promise<R>) => queued(list.id, task);
+
   function failed(what: string, error: unknown) {
     setMessage(`${what} ${errorMessage(error)}`);
     reload();
   }
 
   async function add(input: ItemInput) {
-    const { item } = await api.addItem(list.id, token, input);
+    const { item } = await write(() => api.addItem(list.id, token, input));
     setItems((all) => [...all, item]);
     setAdding(false);
     setMessage('Wish added');
   }
 
   async function save(wishId: string, input: ItemInput) {
-    const { item } = await api.updateItem(list.id, wishId, token, input);
+    const { item } = await write(() => api.updateItem(list.id, wishId, token, input));
     setItems((all) => all.map((w) => (w.id === wishId ? item : w)));
     setEditingId(null);
     setMessage('Wish saved');
@@ -71,7 +75,7 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
     const starred = !wish.starred;
     setItems((all) => all.map((w) => (w.id === wish.id ? { ...w, starred } : w)));
     try {
-      await api.updateItem(list.id, wish.id, token, { starred });
+      await write(() => api.updateItem(list.id, wish.id, token, { starred }));
       setMessage(starred ? 'Wish starred' : 'Star removed');
     } catch (error) {
       failed('The star was not saved.', error);
@@ -81,11 +85,8 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
   async function reorder(next: Item[], note = 'Order saved') {
     setItems(() => next);
     try {
-      await api.reorder(
-        list.id,
-        token,
-        next.map((w) => w.id),
-      );
+      const ids = next.map((w) => w.id);
+      await write(() => api.reorder(list.id, token, ids));
       setMessage(note);
     } catch (error) {
       failed('The new order was not saved.', error);
@@ -104,7 +105,7 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
   }
 
   async function remove(wish: Item) {
-    await api.deleteItem(list.id, wish.id, token);
+    await write(() => api.deleteItem(list.id, wish.id, token));
     setItems((all) => all.filter((w) => w.id !== wish.id));
     setEditingId(null);
     setMessage('Wish deleted');
@@ -147,6 +148,11 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
           </View>
         }
       />
+      {Platform.OS !== 'web' ? (
+        <T variant="small" muted>
+          Open your own list in this app, not from the link, to keep claims hidden.
+        </T>
+      ) : null}
       <Notice text={message} />
       {ended ? (
         <Banner text="This occasion has passed. Choose what happens to the list.">
@@ -234,6 +240,12 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
       ) : null}
     </>
   );
+}
+
+function leave({ openId, message }: Outcome) {
+  if (!openId) return router.replace('/');
+  flash(openId, message);
+  router.replace({ pathname: '/l/[id]', params: { id: openId } });
 }
 
 function expiryText(list: List): string {
@@ -389,23 +401,14 @@ function EndingSheet({
 
   const move = () =>
     run('move', async () => {
-      const result = await api.moveToMain(list.id, token, await storage.ownerKey());
-      if (result.mainEditToken) {
-        await storage.saveEditToken(result.mainListId, result.mainEditToken);
-        await storage.setMainListId(result.mainListId);
-      }
-      const moved = moveMessage(result.moved, result.skipped);
-      // Wishes that did not fit stay here, so this list and its key must survive.
-      if (result.skipped) {
+      const result = await moveToMain(list.id, token);
+      // Wishes that did not fit leave this list on screen.
+      if (result.openId === list.id) {
         onClose();
-        onChanged(moved);
+        onChanged(result.message);
         return;
       }
-      await storage.forgetList(list.id);
-      // Without its edit token the wishlist would open as a viewer and show claims.
-      if (await storage.editToken(result.mainListId).catch(() => null)) {
-        router.replace({ pathname: '/l/[id]', params: { id: result.mainListId, message: moved } });
-      } else router.replace('/');
+      leave(result);
     });
 
   const keep = () =>
@@ -416,11 +419,7 @@ function EndingSheet({
     });
 
   const destroy = () =>
-    run('delete', async () => {
-      await api.deleteList(list.id, token);
-      await storage.forgetList(list.id);
-      router.replace('/');
-    });
+    run('delete', async () => leave(await deleteList(list.id, token)));
 
   return (
     <Sheet title={`${list.title} has passed`} onClose={onClose}>

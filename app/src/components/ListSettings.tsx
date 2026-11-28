@@ -6,6 +6,7 @@ import { DateField } from './DateField';
 import { Button, Choices, Field, Notice, Sheet, styles, T } from './ui';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import type { ListPatch } from '@/lib/api';
+import { deleteList } from '@/lib/owner';
 import { storage } from '@/lib/storage';
 import { defaultThemes, extraThemeOptions, occasionNames, themeNames } from '@/lib/theme';
 import type { List, Occasion } from '@/lib/types';
@@ -25,6 +26,7 @@ export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) 
   const main = list.kind === 'main';
   const extras = useLoad(() => storage.extraThemes());
   const [title, setTitle] = useState(list.title);
+  const [ownerName, setOwnerName] = useState(list.ownerName ?? '');
   const [occasion, setOccasion] = useState<Occasion>(list.occasion ?? 'other');
   const [theme, setTheme] = useState(list.theme);
   const [date, setDate] = useState(list.eventDate ?? '');
@@ -47,6 +49,7 @@ export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) 
     }
     const changes: ListPatch = listChanges(list, {
       title: title.trim(),
+      ownerName,
       theme,
       occasion,
       eventDate: date || null,
@@ -73,6 +76,14 @@ export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) 
   return (
     <Sheet title="List settings" onClose={onClose}>
       <Field label="Title" value={title} onChangeText={setTitle} maxLength={80} />
+      <Field
+        label="Your name on this list (optional)"
+        hint="Friends see it with the list. Leave it empty to remove it."
+        value={ownerName}
+        onChangeText={setOwnerName}
+        maxLength={40}
+        autoComplete="given-name"
+      />
       {main ? null : (
         <>
           <Choices
@@ -142,8 +153,7 @@ function DeleteList({ list, token }: { list: List; token: string }) {
     setBusy(true);
     setError(null);
     try {
-      await api.deleteList(list.id, token);
-      await storage.forgetList(list.id);
+      await deleteList(list.id, token);
       router.replace('/');
     } catch (e) {
       setError(`The list was not deleted. ${errorMessage(e)}`);

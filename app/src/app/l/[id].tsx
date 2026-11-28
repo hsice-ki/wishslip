@@ -5,35 +5,26 @@ import type Animated from 'react-native-reanimated';
 import { OwnerView } from '@/components/OwnerView';
 import { Button, ErrorState, Loading, Notice, Screen } from '@/components/ui';
 import { ViewerView } from '@/components/ViewerView';
-import { ApiError, api, errorMessage, isGone } from '@/lib/api';
-import { EditKeyError, storage } from '@/lib/storage';
+import { ApiError, errorMessage, isGone } from '@/lib/api';
+import { forgetList, isEditKeyError, loadList } from '@/lib/owner';
 import { useLoad } from '@/lib/useLoad';
 
 export default function ListRoute() {
-  const { id, message } = useLocalSearchParams<{ id: string; message?: string }>();
-  return <ListScreen key={id} id={id} message={message ?? null} />;
+  const { id } = useLocalSearchParams<{ id: string }>();
+  return <ListScreen key={id} id={id} />;
 }
 
-function ListScreen({ id, message }: { id: string; message: string | null }) {
+function ListScreen({ id }: { id: string }) {
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
-  const { data, error, loading, reload, setData } = useLoad(async () => {
-    // The token is read first so an owner is never shown the viewer's claims.
-    const token = await storage.editToken(id);
-    const result = await api.getList(id, token);
-    if (token && result.role !== 'owner') {
-      throw new ApiError('unauthorized', 401, 'Edit token rejected');
-    }
-    return { ...result, token };
-  });
+  const { data, error, loading, reload, setData } = useLoad(() => loadList(id));
 
   const badToken =
     error instanceof ApiError && (error.code === 'unauthorized' || error.code === 'forbidden');
   const gone = isGone(error);
-  const lostKey = error instanceof EditKeyError;
+  const lostKey = isEditKeyError(error);
 
   async function forget() {
-    await storage.forgetList(id);
-    await storage.removeFriend(id);
+    await forgetList(id);
     router.replace('/');
   }
 
@@ -81,7 +72,6 @@ function ListScreen({ id, message }: { id: string; message: string | null }) {
               setData={(change) => setData((d) => ({ ...d, ...change(d) }))}
               reload={reload}
               scrollRef={scrollRef}
-              initialMessage={message}
             />
           ) : (
             <ViewerView

@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, Switch, View } from 'react-native';
 
 import { ThemeMark } from '@/components/ThemeMark';
@@ -19,7 +19,7 @@ import {
 } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { copy, editLink } from '@/lib/links';
-import { importEditLink, importMessage } from '@/lib/owner';
+import { editRoute } from '@/lib/share';
 import { EditKeyError, storage } from '@/lib/storage';
 import { extraThemeOptions, themeNames } from '@/lib/theme';
 import type { Theme } from '@/lib/types';
@@ -27,14 +27,13 @@ import { useLoad } from '@/lib/useLoad';
 import { parseEditLink } from '@/lib/wishes';
 
 export default function Settings() {
-  const [imported, setImported] = useState(0);
   return (
     <Screen documentTitle="Settings · Wishslip">
       <T variant="title">Settings</T>
       <Name />
       <Themes />
-      <OpenEditLink onOpened={() => setImported((n) => n + 1)} />
-      <EditLinks key={imported} />
+      <OpenEditLink />
+      <EditLinks />
       <View>
         <TextLink label="Privacy Policy" onPress={() => router.push('/legal/privacy')} />
         <TextLink label="Terms of Service" onPress={() => router.push('/legal/terms')} />
@@ -46,10 +45,14 @@ export default function Settings() {
 function Name() {
   const [name, setName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
-  const loaded = useLoad(async () => {
-    setName(await storage.firstName());
-    return true;
-  });
+  const [loading, setLoading] = useState(true);
+  // Once only: reloading on focus would overwrite a name that is typed but not saved.
+  useEffect(() => {
+    storage.firstName().then((stored) => {
+      setName(stored);
+      setLoading(false);
+    });
+  }, []);
 
   async function save() {
     const stored = await storage.setFirstName(name);
@@ -59,13 +62,13 @@ function Name() {
   return (
     <View style={styles.section}>
       <T variant="heading">First name</T>
-      {loaded.loading && !loaded.data ? (
+      {loading ? (
         <Loading label="Loading your name" />
       ) : (
         <>
           <Field
             label="Your first name (optional)"
-            hint="Shown on lists you make and filled in when you claim a wish."
+            hint="Used on lists you make and when you claim a wish. Change an existing list in its List settings."
             value={name}
             onChangeText={setName}
             maxLength={40}
@@ -137,34 +140,19 @@ function Themes() {
 }
 
 /** Works without universal links: copy the link anywhere, paste it here. */
-function OpenEditLink({ onOpened }: { onOpened: () => void }) {
+function OpenEditLink() {
   const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  async function open() {
-    if (busy) return;
+  function open() {
     const link = parseEditLink(text);
     if (!link) {
       return setMessage('Paste the whole edit link. It contains /e/ and a secret part after #.');
     }
-    setBusy(true);
+    setText('');
     setMessage(null);
-    try {
-      const { saved } = await importEditLink(link.id, link.token);
-      setText('');
-      onOpened();
-      if (!saved) {
-        return setMessage(
-          'This device would not save the link. You can edit the list until you close Wishslip.',
-        );
-      }
-      router.push({ pathname: '/l/[id]', params: { id: link.id, message: 'Edit link opened' } });
-    } catch (error) {
-      setMessage(`The edit link did not open. ${importMessage(error)}`);
-    } finally {
-      setBusy(false);
-    }
+    // The edit link screen asks before anything is added to this device.
+    router.push(editRoute(link));
   }
 
   return (
@@ -181,7 +169,7 @@ function OpenEditLink({ onOpened }: { onOpened: () => void }) {
         autoComplete="off"
         inputMode="url"
       />
-      <Button label="Open edit link" busy={busy} disabled={!text.trim()} onPress={open} />
+      <Button label="Open edit link" disabled={!text.trim()} onPress={open} />
       <Notice text={message} />
     </View>
   );

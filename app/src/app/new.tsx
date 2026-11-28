@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 
@@ -7,6 +7,7 @@ import { ThemeProvider } from '@/components/theming';
 import { ThemeMark } from '@/components/ThemeMark';
 import { Button, Choices, ErrorState, Field, Loading, Notice, Screen, styles, T } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api';
+import { flash } from '@/lib/flash';
 import { createList, MAIN_ELSEWHERE } from '@/lib/owner';
 import { storage } from '@/lib/storage';
 import { defaultThemes, extraThemeOptions, occasionNames, themeNames } from '@/lib/theme';
@@ -27,6 +28,7 @@ export default function NewList() {
 }
 
 function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => void }) {
+  const navigation = useNavigation();
   const device = useLoad(async () => {
     const mainId = await storage.mainListId();
     return {
@@ -73,21 +75,16 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
     setMessage(null);
     setDateError(null);
     try {
-      const { list, saved } = await createList({
+      const { openId, message: done } = await createList({
         kind,
         title: title.trim(),
         theme,
         ...(kind === 'occasion' ? { occasion, eventDate: date || undefined } : {}),
       });
-      router.replace({
-        pathname: '/l/[id]',
-        params: saved
-          ? { id: list.id, message: 'List created' }
-          : {
-              id: list.id,
-              message: 'This device would not save your edit rights. Copy the edit link now.',
-            },
-      });
+      // Going elsewhere while this ran wins over opening the new list.
+      if (!navigation.isFocused()) return;
+      flash(openId!, done);
+      router.replace({ pathname: '/l/[id]', params: { id: openId! } });
     } catch (error) {
       setBusy(false);
       // The server words its own date rules, so show that text beside the date.

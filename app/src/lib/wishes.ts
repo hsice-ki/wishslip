@@ -103,12 +103,20 @@ export function homeTitle(list: List, mainId: string | null, mainCount: number):
   return other ? `${list.title} (from another device)` : list.title;
 }
 
-type ListForm = { title: string; theme: Theme; occasion: Occasion; eventDate: string | null };
+type ListForm = {
+  title: string;
+  ownerName: string;
+  theme: Theme;
+  occasion: Occasion;
+  eventDate: string | null;
+};
 
 /** Only what the owner changed and may change: main lists have no occasion, ended lists no date. */
 export function listChanges(list: List, form: ListForm): ListPatch {
   const changes: ListPatch = {};
   if (form.title !== list.title) changes.title = form.title;
+  const ownerName = form.ownerName.trim() || null;
+  if (ownerName !== list.ownerName) changes.ownerName = ownerName;
   if (form.theme !== list.theme) changes.theme = form.theme;
   if (list.kind === 'main') return changes;
   if (form.occasion !== (list.occasion ?? 'other')) changes.occasion = form.occasion;
@@ -116,12 +124,24 @@ export function listChanges(list: List, form: ListForm): ListPatch {
   return changes;
 }
 
-/** Reads a pasted "https://host/e/<id>#<token>" edit link, or the app scheme form. */
+const EDIT_PATH = /\/e\/([A-Za-z0-9_-]+)\/?#([A-Za-z0-9_-]{16,})(?![A-Za-z0-9_-])/;
+
+/** Finds "https://host/e/<id>#<token>", or the app scheme form, in pasted or shared text. */
 export function parseEditLink(text: string): { id: string; token: string } | null {
-  const trimmed = text.trim();
-  const id = trimmed.match(/\/e\/([A-Za-z0-9_-]+)\/?#[^#\s]+$/)?.[1];
-  const token = tokenFromUrl(trimmed);
-  return id && token ? { id, token } : null;
+  const match = text.match(EDIT_PATH);
+  return match ? { id: match[1], token: match[2] } : null;
+}
+
+/**
+ * True for anything that would publish edit rights if saved on a wish. Our ids are 22 characters
+ * and tokens 43, which keeps shop addresses with their own "/e/" path out.
+ */
+export function isEditLink(text: string, origin = ''): boolean {
+  return (
+    /\/e\/[A-Za-z0-9_-]{22}\/?#[A-Za-z0-9_-]{43}/.test(text) ||
+    /wishslip:\/\/\/?e\//i.test(text) ||
+    (!!origin && text.toLowerCase().includes(`${origin.toLowerCase()}/e/`))
+  );
 }
 
 /** Reads the secret from "/e/<id>#<token>". */

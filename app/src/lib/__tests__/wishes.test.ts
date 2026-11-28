@@ -5,6 +5,7 @@ import {
   expiresSoon,
   findUrl,
   homeTitle,
+  isEditLink,
   latestDate,
   listChanges,
   localToday,
@@ -135,18 +136,33 @@ describe('dates and links', () => {
 });
 
 describe('list settings changes', () => {
-  const form = { title: 'N', theme: 'eid', occasion: 'birthday', eventDate: '2027-01-01' } as const;
+  const form = { title: 'N', ownerName: 'Bea', theme: 'eid', occasion: 'birthday', eventDate: '2027-01-01' } as const;
 
   it('sends only the changed fields', () => {
-    const same = { title: 'T', theme: 'plain', occasion: 'christmas', eventDate: '2026-12-25' } as const;
+    const same = { title: 'T', ownerName: '', theme: 'plain', occasion: 'christmas', eventDate: '2026-12-25' } as const;
     expect(listChanges(list(), same)).toEqual({});
     expect(listChanges(list(), { ...same, eventDate: null })).toEqual({ eventDate: null });
     expect(listChanges(list(), form)).toEqual(form);
   });
 
+  it('sends a changed owner name, and null to remove one', () => {
+    const same = {
+      title: 'T',
+      theme: 'plain',
+      occasion: 'christmas',
+      eventDate: '2026-12-25',
+    } as const;
+    const named = list({ ownerName: 'Sam' });
+    expect(listChanges(named, { ...same, ownerName: ' Sam ' })).toEqual({});
+    expect(listChanges(named, { ...same, ownerName: '' })).toEqual({ ownerName: null });
+    expect(listChanges(list({ kind: 'main' }), { ...same, ownerName: 'Bea' })).toEqual({
+      ownerName: 'Bea',
+    });
+  });
+
   it('limits a main wishlist to title and theme', () => {
     const main = list({ kind: 'main', occasion: null, eventDate: null });
-    expect(listChanges(main, form)).toEqual({ title: 'N', theme: 'eid' });
+    expect(listChanges(main, form)).toEqual({ title: 'N', ownerName: 'Bea', theme: 'eid' });
   });
 
   it('never sends a date for an ended list', () => {
@@ -167,6 +183,22 @@ describe('two main wishlists', () => {
 
 describe('pasted edit links', () => {
   const token = 'abcdefghijklmnop_-12';
+
+  it('finds a link inside shared text', () => {
+    expect(parseEditLink(`My list: https://x.test/e/L#${token}. Enjoy`)).toEqual({
+      id: 'L',
+      token,
+    });
+  });
+
+  it('spots edit links that must not go on a wish', () => {
+    const real = `https://other.test/e/${'i'.repeat(22)}#${'t'.repeat(43)}`;
+    expect(isEditLink(`see ${real}`)).toBe(true);
+    expect(isEditLink('wishslip://e/abc')).toBe(true);
+    expect(isEditLink('https://app.test/e/abc', 'https://app.test')).toBe(true);
+    expect(isEditLink(`https://shop.test/e/${token}#reviews`, 'https://app.test')).toBe(false);
+    expect(isEditLink('https://app.test/l/abc', 'https://app.test')).toBe(false);
+  });
 
   it('reads web and app scheme links', () => {
     for (const link of [`https://x.test/e/L-1_a#${token}`, ` wishslip://e/L-1_a#${token}\n`]) {

@@ -3,7 +3,7 @@ import { getRandomBytes } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
-import type { Theme } from './types';
+import type { ListKind, Theme } from './types';
 
 /** The one seam: where strings live. Either method may throw. */
 export type Backend = {
@@ -18,6 +18,16 @@ export class EditKeyError extends Error {
   constructor() {
     super('Could not read your edit key on this device. Open your edit link to restore it.');
     this.name = 'EditKeyError';
+  }
+}
+
+/** Thrown before anything is created, because a key that is not saved cannot be recovered. */
+export class EditSaveError extends Error {
+  constructor() {
+    super(
+      'This device could not save an edit key, so there is no edit link to copy and nothing was changed. Allow storage for Wishslip, then try again.',
+    );
+    this.name = 'EditSaveError';
   }
 }
 
@@ -38,7 +48,7 @@ const webBackend: Backend = {
   },
 };
 
-/** Secrets: owner key, edit tokens, claim tokens. One key each. */
+/** Secrets and the main list ids, one key each. On iOS these survive a reinstall. */
 const secretBackend: Backend =
   Platform.OS === 'web'
     ? webBackend
@@ -95,29 +105,38 @@ export function createStorage(
     }
   }
 
-  function parseArray<T>(text: string | null): T[] {
+  /** For keys that must be on the device before they are sent anywhere. */
+  async function persist(key: string, value: string): Promise<void> {
+    if (await write(secrets, key, value)) return;
+    unsaved.delete(key);
+    throw new EditSaveError();
+  }
+
+  /** Null means the stored index is damaged. */
+  function parseArray<T>(text: string | null): T[] | null {
     try {
       const parsed = JSON.parse(text ?? '[]');
-      return Array.isArray(parsed) ? parsed : [];
+      return Array.isArray(parsed) ? parsed : null;
     } catch {
-      return [];
+      return null;
     }
   }
 
-  const readArray = async <T>(key: string) => parseArray<T>(await loadOrNull(plain, key));
+  const readArray = async <T>(key: string) =>
+    parseArray<T>(await loadOrNull(plain, key)) ?? [];
 
   // Serialises read-modify-write on the indexes so parallel saves do not drop entries.
   let queue: Promise<unknown> = Promise.resolve();
   function update<T>(key: string, change: (current: T[]) => T[]): Promise<boolean> {
     const next = queue.then(async () => {
-      let current: T[];
+      let current: T[] | null;
       try {
         current = parseArray<T>(await load(plain, key));
       } catch {
-        // Writing now would replace an index we could not see.
-        return false;
+        current = null;
       }
-      return write(plain, key, JSON.stringify(change(current)));
+      // Writing now would replace an index we could not see.
+      return current ? write(plain, key, JSON.stringify(change(current))) : false;
     });
     queue = next.catch(() => undefined);
     return next;
@@ -129,8 +148,19 @@ export function createStorage(
     const existing = await load(secrets, 'ownerKey');
     if (existing) return existing;
     const key = base64url(randomBytes(32));
-    await write(secrets, 'ownerKey', key);
+    await persist('ownerKey', key);
     return key;
+  }
+
+  type Pending = { for: string; token: string };
+  async function readPending(slot: ListKind): Promise<Pending | null> {
+    const text = await load(secrets, `pending.${slot}`);
+    try {
+      const parsed = JSON.parse(text ?? 'null');
+      return typeof parsed?.token === 'string' ? parsed : null;
+    } catch {
+      return null;
+    }
   }
 
   return {
@@ -141,6 +171,24 @@ export function createStorage(
       });
       return ownerKeyPromise;
     },
+
+    /**
+     * The edit token for a list the server has not confirmed yet. Saved before it is returned,
+     * and the same one comes back for the same request until it is cleared.
+     */
+    async pendingToken(slot: ListKind, request = ''): Promise<string> {
+      const pending = await readPending(slot);
+      if (pending && pending.for === request) return pending.token;
+      const token = base64url(randomBytes(32));
+      await persist(`pending.${slot}`, JSON.stringify({ for: request, token }));
+      return token;
+    },
+    hasPendingToken: (slot: ListKind) =>
+      readPending(slot).then(
+        (pending) => !!pending,
+        () => false,
+      ),
+    clearPendingToken: (slot: ListKind) => write(secrets, `pending.${slot}`, null),
 
     ownedListIds: () => readArray<string>('owned'),
     /** Null means this device never had edit rights. Throws EditKeyError when it cannot tell. */
@@ -155,20 +203,32 @@ export function createStorage(
       if (!token && (await readArray<string>('owned')).includes(listId)) throw new EditKeyError();
       return token;
     },
-    async saveEditToken(listId: string, token: string): Promise<boolean> {
-      const saved = await write(secrets, `edit.${listId}`, token);
-      const indexed = await update<string>('owned', (ids) =>
-        ids.includes(listId) ? ids : [...ids, listId],
+    /**
+     * `main` makes it the wishlist this device adds to. `own` records that this device's owner key
+     * holds it. Resolves false when any part only lives in memory.
+     */
+    async saveEditToken(
+      listId: string,
+      token: string,
+      { main = false, own = false } = {},
+    ): Promise<boolean> {
+      const results = [await write(secrets, `edit.${listId}`, token)];
+      results.push(
+        await update<string>('owned', (ids) => (ids.includes(listId) ? ids : [...ids, listId])),
       );
-      return saved && indexed;
+      if (main) results.push(await write(secrets, 'main', listId));
+      if (own) results.push(await write(secrets, 'ownMain', listId));
+      return results.every(Boolean);
     },
-    mainListId: () => loadOrNull(plain, 'main'),
-    setMainListId: (listId: string) => write(plain, 'main', listId),
+    mainListId: () => loadOrNull(secrets, 'main'),
+    ownMainId: () => loadOrNull(secrets, 'ownMain'),
     async forgetList(listId: string): Promise<void> {
       // The index goes first, so a half-finished forget never looks like a lost key.
       await update<string>('owned', (ids) => ids.filter((id) => id !== listId));
       await write(secrets, `edit.${listId}`, null);
-      if ((await loadOrNull(plain, 'main')) === listId) await write(plain, 'main', null);
+      for (const key of ['main', 'ownMain']) {
+        if ((await loadOrNull(secrets, key)) === listId) await write(secrets, key, null);
+      }
     },
 
     claimToken: (itemId: string) => loadOrNull(secrets, `claim.${itemId}`),

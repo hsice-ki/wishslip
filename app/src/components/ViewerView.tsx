@@ -4,7 +4,8 @@ import { useEffect, useState } from 'react';
 import { ListHeader } from './ListHeader';
 import { Button, Empty, Field, Notice, Sheet, T, TextLink } from './ui';
 import { WishCard, WishGrid } from './WishCard';
-import { api, ApiError, errorMessage } from '@/lib/api';
+import { errorMessage } from '@/lib/api';
+import { claimWish, undoClaim } from '@/lib/claims';
 import { storage } from '@/lib/storage';
 import type { Item, ListData } from '@/lib/types';
 import { visibleItems } from '@/lib/wishes';
@@ -73,54 +74,42 @@ export function ViewerView({ data, setData, reload }: Props) {
     if (busy) return;
     setBusy(wish.id);
     const given = name.trim();
-    try {
-      const { claimToken } = await api.claim(list.id, wish.id, given || undefined);
-      const stored = await storage.saveClaimToken(wish.id, claimToken);
-      if (given) await storage.setFirstName(given);
-      setMine((m) => ({ ...m, [wish.id]: claimToken }));
+    const result = await claimWish(list.id, wish.id, given);
+    if (result.status === 'claimed') {
+      setMine((m) => ({ ...m, [wish.id]: result.token }));
       setClaim(wish.id, { taken: true, name: given || null });
       setMessage(
-        stored
+        result.saved
           ? `Marked as taken. ${secrecy}`
           : 'Marked as taken. This device would not save it, so undo is only possible now.',
       );
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'conflict') {
-        // 409 means taken or ended, so ask which. An ended list shows its own notice.
-        const ended = await api.getList(list.id).then(
-          (d) => d.list.ended,
-          () => false,
-        );
-        setMessage(ended ? null : 'Someone else just took this wish.');
-        reload();
-      } else setMessage(`The wish was not marked. ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
-      setClaiming(null);
+    } else if (result.status === 'failed') {
+      setMessage(`The wish was not marked. ${errorMessage(result.error)}`);
+    } else {
+      // An ended list shows its own notice.
+      setMessage(result.status === 'ended' ? null : 'Someone else just took this wish.');
+      reload();
     }
+    setBusy(null);
+    setClaiming(null);
   }
 
   async function undo(wish: Item) {
     setBusy(wish.id);
-    try {
-      await api.unclaim(list.id, wish.id, mine[wish.id]);
-      await forget(wish.id);
-      setClaim(wish.id, null);
-      setMessage('Claim undone');
-    } catch (error) {
-      if (error instanceof ApiError && error.code === 'forbidden') {
-        await forget(wish.id);
+    const result = await undoClaim(list.id, wish.id, mine[wish.id]);
+    if (result.status === 'failed') {
+      setMessage(`The claim was not undone. ${errorMessage(result.error)}`);
+    } else {
+      setMine(({ [wish.id]: _, ...rest }) => rest);
+      if (result.status === 'undone') {
+        setClaim(wish.id, null);
+        setMessage('Claim undone');
+      } else {
         reload();
         setMessage('This claim was made elsewhere, so it cannot be undone here.');
-      } else setMessage(`The claim was not undone. ${errorMessage(error)}`);
-    } finally {
-      setBusy(null);
+      }
     }
-  }
-
-  async function forget(itemId: string) {
-    await storage.removeClaimToken(itemId);
-    setMine(({ [itemId]: _, ...rest }) => rest);
+    setBusy(null);
   }
 
   return (
