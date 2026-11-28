@@ -20,6 +20,8 @@ Every wish card is a product picture above a slip of details, separated by a fin
 | `ink` | `#1E2629` | `#ECEFEE` | Primary text |
 | `muted` | `#5A6468` | `#A3ADB1` | Secondary text (meets AA on card and ground) |
 | `line` | `#D9DDDA` | `#323A3E` | Perforation, dividers |
+| `control` | `#788286` | `#737E83` | Borders of buttons, inputs and unselected chips (at least 3:1 on `ground`, `card` and `hover`) |
+| `hover` | `#E4E7E4` | `#2B3337` | Web hover and pressed background of buttons, links, rows and chips. The filled primary button underlines its label instead |
 
 Theme accents (one per list, used on the primary button, star, header mark, focus ring). Light / dark values:
 

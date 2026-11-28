@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 
 import { ListHeader } from './ListHeader';
@@ -150,7 +149,7 @@ export function ViewerView({ data, setData, reload }: Props) {
           )}
         />
       )}
-      <TextLink label="Make your own wishlist" onPress={() => router.push('/')} />
+      <TextLink label="Make your own wishlist" href="/" />
 
       {claiming && !list.ended ? (
         <Sheet title={claiming.title} onClose={() => setClaiming(null)}>

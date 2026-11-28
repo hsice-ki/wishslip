@@ -8,7 +8,7 @@ import Sortable from 'react-native-sortables';
 import { ListHeader } from './ListHeader';
 import { ListSettings } from './ListSettings';
 import { useTheme } from './theming';
-import { Button, Empty, Notice, pointer, Sheet, styles, T } from './ui';
+import { Button, ConfirmButton, Empty, Notice, Sheet, styles, T } from './ui';
 import { columnsFor, GRID_GAP, WishCard } from './WishCard';
 import { WishForm } from './WishForm';
 import { api, errorMessage } from '@/lib/api';
@@ -124,7 +124,13 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
     <WishCard wish={wish}>
       <View style={own.actions}>
         <StarButton wish={wish} onPress={() => toggleStar(wish)} />
-        {items.length > 1 ? <DragHandle wish={wish} onMove={(step) => move(wish, step)} /> : null}
+        {items.length > 1 ? (
+          <DragHandle
+            wish={wish}
+            onMove={(step) => move(wish, step)}
+            onOpen={() => setEditingId(wish.id)}
+          />
+        ) : null}
         <Button
           kind="quiet"
           label="Edit"
@@ -274,7 +280,7 @@ function StarButton({ wish, onPress }: { wish: Item; onPress: () => void }) {
       aria-pressed={wish.starred}
       accessibilityState={{ selected: wish.starred }}
       onPress={onPress}
-      style={({ pressed }) => [own.icon, pointer, { opacity: pressed ? 0.6 : 1 }]}
+      style={({ pressed }) => [own.icon, { opacity: pressed ? 0.6 : 1 }]}
     >
       {/* Outline sits over the fill so a pale accent still has a visible edge. */}
       <View aria-hidden>
@@ -285,7 +291,16 @@ function StarButton({ wish, onPress }: { wish: Item; onPress: () => void }) {
   );
 }
 
-function DragHandle({ wish, onMove }: { wish: Item; onMove: (step: -1 | 1) => void }) {
+function DragHandle({
+  wish,
+  onMove,
+  onOpen,
+}: {
+  wish: Item;
+  onMove: (step: -1 | 1) => void;
+  /** Opens the move buttons, for Enter, Space and screen reader activation. */
+  onOpen: () => void;
+}) {
   const { colors } = useTheme();
   const keys =
     Platform.OS === 'web'
@@ -297,14 +312,18 @@ function DragHandle({ wish, onMove }: { wish: Item; onMove: (step: -1 | 1) => vo
             event.preventDefault();
             onMove(step as -1 | 1);
           },
+          // Keyboard and screen reader clicks report detail 0. A mouse drag ends in detail 1.
+          onClick: (event: { detail: number }) => {
+            if (event.detail === 0) onOpen();
+          },
         } as object)
-      : {};
+      : { onAccessibilityTap: onOpen };
   return (
     <Sortable.Handle>
       <View
         accessible
         role="button"
-        aria-label={`Reorder ${wish.title}. Drag, use arrow keys, or open Edit to move it.`}
+        aria-label={`Reorder ${wish.title}. Drag, use arrow keys, or press for move buttons.`}
         {...keys}
         style={[own.icon, (Platform.OS === 'web' ? { cursor: 'grab' } : null) as object]}
       >
@@ -331,7 +350,6 @@ function EditSheet({
   onDelete: () => Promise<void>;
   onClose: () => void;
 }) {
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -342,29 +360,21 @@ function EditSheet({
       </View>
       <WishForm initial={wish} submitLabel="Save wish" onSubmit={onSave} />
       <Notice text={error} />
-      {confirming ? (
-        <View style={styles.section}>
-          <T>Delete this wish? This cannot be undone.</T>
-          <View style={own.row}>
-            <Button
-              label="Yes, delete wish"
-              busy={busy}
-              onPress={async () => {
-                setBusy(true);
-                try {
-                  await onDelete();
-                } catch (e) {
-                  setError(`The wish was not deleted. ${errorMessage(e)}`);
-                  setBusy(false);
-                }
-              }}
-            />
-            <Button kind="quiet" label="Cancel" onPress={() => setConfirming(false)} />
-          </View>
-        </View>
-      ) : (
-        <Button label="Delete wish" onPress={() => setConfirming(true)} />
-      )}
+      <ConfirmButton
+        label="Delete wish"
+        question="Delete this wish? This cannot be undone."
+        confirmLabel="Yes, delete wish"
+        busy={busy}
+        onConfirm={async () => {
+          setBusy(true);
+          try {
+            await onDelete();
+          } catch (e) {
+            setError(`The wish was not deleted. ${errorMessage(e)}`);
+            setBusy(false);
+          }
+        }}
+      />
     </Sheet>
   );
 }
@@ -384,7 +394,6 @@ function EndingSheet({
   onChanged: (message: string) => void;
 }) {
   const claimed = items.filter((w) => w.claim);
-  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState<'move' | 'keep' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -445,22 +454,14 @@ function EndingSheet({
         onPress={move}
       />
       <Button label="Keep this list" busy={busy === 'keep'} disabled={!!busy} onPress={keep} />
-      {confirming ? (
-        <View style={styles.section}>
-          <T>Delete this list and all its wishes? This cannot be undone.</T>
-          <View style={own.row}>
-            <Button
-              label="Yes, delete list"
-              busy={busy === 'delete'}
-              disabled={!!busy}
-              onPress={destroy}
-            />
-            <Button kind="quiet" label="Cancel" onPress={() => setConfirming(false)} />
-          </View>
-        </View>
-      ) : (
-        <Button label="Delete list" disabled={!!busy} onPress={() => setConfirming(true)} />
-      )}
+      <ConfirmButton
+        label="Delete list"
+        question="Delete this list and all its wishes? This cannot be undone."
+        confirmLabel="Yes, delete list"
+        busy={busy === 'delete'}
+        disabled={!!busy}
+        onConfirm={destroy}
+      />
     </Sheet>
   );
 }
