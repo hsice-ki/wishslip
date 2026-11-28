@@ -6,15 +6,16 @@ import {
 } from '@expo-google-fonts/hanken-grotesk';
 import { router, Stack } from 'expo-router';
 import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Platform, Text, useColorScheme, View } from 'react-native';
+import { Platform, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { installWebStyles } from '@/components/theming';
+import { installWebStyles, useScheme } from '@/components/theming';
 import { apiOrigin } from '@/lib/api';
 import { shareRoute } from '@/lib/share';
-import { base } from '@/lib/theme';
+import { base, statusBarStyle } from '@/lib/theme';
 
 installWebStyles();
 
@@ -24,8 +25,17 @@ export default function Layout() {
     HankenGrotesk_500Medium,
     HankenGrotesk_600SemiBold,
   });
-  const { ground, ink } = base[useColorScheme() === 'dark' ? 'dark' : 'light'];
-  if (Platform.OS !== 'web' && !apiOrigin()) return <MissingServer ground={ground} ink={ink} />;
+  const scheme = useScheme();
+  const { ground, ink } = base[scheme];
+  const statusBar = <StatusBar style={statusBarStyle(scheme)} />;
+  if (Platform.OS !== 'web' && !apiOrigin()) {
+    return (
+      <>
+        {statusBar}
+        <MissingServer ground={ground} ink={ink} />
+      </>
+    );
+  }
   // A font that fails to load falls back to the system font rather than a blank screen.
   if (!loaded && !error) return null;
   return (
@@ -34,6 +44,7 @@ export default function Layout() {
         <SafeAreaProvider>
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: ground } }} />
           <ShareTarget />
+          {statusBar}
         </SafeAreaProvider>
       </GestureHandlerRootView>
     </ShareIntentProvider>

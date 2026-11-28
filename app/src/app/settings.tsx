@@ -17,6 +17,7 @@ import {
   T,
   TextLink,
   Toggle,
+  useBeside,
   useToast,
 } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
@@ -175,6 +176,7 @@ function OpenEditLink() {
 
 function EditLinks({ say }: { say: Say }) {
   const { colors } = useTheme();
+  const beside = useBeside();
   const { data, error, loading, reload } = useLoad(async () => {
     const ids = await storage.ownedListIds();
     return Promise.all(
@@ -215,8 +217,11 @@ function EditLinks({ say }: { say: Say }) {
       ) : (
         <>
           {data.map(({ id, token, title }) => (
-            <View key={id} style={[styles.row, { backgroundColor: colors.card }]}>
-              <T style={styles.grow}>{title ?? `List ${id.slice(0, 6)}`}</T>
+            <View
+              key={id}
+              style={[styles.row, !beside && styles.stacked, { backgroundColor: colors.card }]}
+            >
+              <T style={beside && styles.grow}>{title ?? `List ${id.slice(0, 6)}`}</T>
               {token ? (
                 <Button
                   label="Copy edit link"
@@ -224,7 +229,7 @@ function EditLinks({ say }: { say: Say }) {
                   onPress={() => copyLink(editLink(id, token))}
                 />
               ) : (
-                <T variant="small" muted style={styles.grow}>
+                <T variant="small" muted style={beside && styles.grow}>
                   {new EditKeyError().message}
                 </T>
               )}
