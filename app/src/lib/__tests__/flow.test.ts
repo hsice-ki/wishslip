@@ -3,9 +3,11 @@ import { flash, takeFlash } from '@/lib/flash';
 import { editLink, shareLink } from '@/lib/links';
 import { createLoader } from '@/lib/loader';
 import type { LoadState } from '@/lib/loader';
+import { ApiError } from '@/lib/api';
 import {
   createLookup,
   filledIn,
+  lookupFailure,
   lookupProblem,
   relinked,
   startDraft,
@@ -100,13 +102,23 @@ const found = (over: Partial<Unfurl> = {}): Unfurl => ({
 });
 
 describe('wish lookup', () => {
+  const unopened = 'Could not open that link. Check it and try again, or fill in the details below.';
+
   it('tells a page that would not open from one without details', () => {
     expect(lookupProblem(found({ title: 'Mug' }))).toBeNull();
-    expect(lookupProblem(found())).toContain('Check the link');
-    const iconOnly = found({ siteIcon: 'https://shop.test/i.ico' });
-    expect(lookupProblem(iconOnly)).toContain('Check the link');
+    expect(lookupProblem(found())).toBe(unopened);
+    expect(lookupProblem(found({ siteIcon: 'https://shop.test/i.ico' }))).toBe(unopened);
     expect(lookupProblem(found({ price: '$9' }))).toBe(
       'The shop did not share the details. Fill them in below.',
+    );
+  });
+
+  it('asks to check a link the API turns down, and words other failures by cause', () => {
+    expect(lookupFailure(new ApiError('bad_request', 400, 'This address is not allowed'))).toBe(
+      unopened,
+    );
+    expect(lookupFailure(new ApiError('network', 0, 'Request failed'))).toBe(
+      'Could not read that page. Could not reach Wishslip. Check your connection and try again. You can fill in the details below.',
     );
   });
 

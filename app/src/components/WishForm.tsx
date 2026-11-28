@@ -3,10 +3,18 @@ import { View } from 'react-native';
 
 import { Button, Choices, Field, Notice, styles } from './ui';
 import { WishPicture } from './WishCard';
-import { api, ApiError, briefReason, errorMessage } from '@/lib/api';
+import { api, briefReason, errorMessage } from '@/lib/api';
 import type { Say } from '@/lib/flash';
 import { webOrigin } from '@/lib/links';
-import { createLookup, filledIn, lookupProblem, relinked, startDraft, typed } from '@/lib/lookup';
+import {
+  createLookup,
+  filledIn,
+  lookupFailure,
+  lookupProblem,
+  relinked,
+  startDraft,
+  typed,
+} from '@/lib/lookup';
 import type { Field as DraftField } from '@/lib/lookup';
 import type { Item, ItemInput } from '@/lib/types';
 import { isEditLink, toHttpUrl } from '@/lib/wishes';
@@ -72,11 +80,7 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked, say }: Props
       return;
     }
     filled.current = '';
-    const reason =
-      result.error instanceof ApiError && result.error.code === 'bad_request'
-        ? 'Wishslip cannot open that link.'
-        : errorMessage(result.error);
-    setMessage(`Could not read that page. ${reason} You can fill in the details below.`);
+    setMessage(lookupFailure(result.error));
   }
 
   useEffect(() => {
