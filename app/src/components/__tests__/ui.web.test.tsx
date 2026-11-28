@@ -292,14 +292,26 @@ describe('toast', () => {
 function SheetToasting() {
   const { say, toast } = useToast();
   const [open, setOpen] = useState(false);
+  const [refresh, setRefresh] = useState<Note | null>(null);
   return (
-    <Screen documentTitle="List" toast={toast}>
+    <Screen
+      documentTitle="List"
+      toast={
+        <>
+          {toast}
+          <Toast note={refresh} onDismiss={() => setRefresh(null)}>
+            <Button label="Try again" />
+          </Toast>
+        </>
+      }
+    >
       <ErrorState page title="My list" message="" />
       <Button label="Star" onPress={() => say('Wish starred')} />
       <Button label="Edit" onPress={() => setOpen(true)} />
       {open ? (
         <Sheet title="Edit wish" onClose={() => setOpen(false)}>
           <Button label="Move later" onPress={() => say('Order saved')} />
+          <Button label="Reload" onPress={() => setRefresh({ text: 'Stale', keep: true })} />
         </Sheet>
       ) : null}
     </Screen>
@@ -327,7 +339,7 @@ describe('toast over a sheet', () => {
     expect(shown()).toHaveLength(0);
   });
 
-  test('inside a sheet it sits above the panel, in two lines with the whole text kept', () => {
+  test('inside a sheet it sits above the panel and is never clamped', () => {
     render(<SheetToasting />);
     click(button('Edit'));
     click(button('Move later'));
@@ -335,8 +347,18 @@ describe('toast over a sheet', () => {
     const heading = one('[role="dialog"] h2');
     expect(live.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const text = live.firstElementChild!;
-    expect(getComputedStyle(text).getPropertyValue('-webkit-line-clamp')).toBe('2');
+    expect(getComputedStyle(text).getPropertyValue('-webkit-line-clamp')).toBe('');
     expect(text.textContent).toBe('Order saved');
+  });
+
+  test('an action stays off the sheet and is back once it closes', () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Reload'));
+    expect(shown().map((e) => e.textContent)).toEqual(['Stale']);
+    expect(document.querySelector('[aria-label="Try again"]')).toBeNull();
+    click(button('Close'));
+    expect(button('Try again')).toBeTruthy();
   });
 
   test('an earlier message waits under the sheet and comes back after it', () => {

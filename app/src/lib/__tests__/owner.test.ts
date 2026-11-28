@@ -71,7 +71,7 @@ describe('creating a list', () => {
     d.fail.write = (key) => key.includes('edit.');
     const result = await d.owner().createList(main);
     expect(result.saved).toBe(false);
-    expect(result.message).toContain('Copy the edit link now');
+    expect(result.message).toBe('Edit link not saved. Copy it now.');
     expect(d.secret('pending.main')).toContain(sent(d.create));
   });
 });

@@ -34,7 +34,7 @@ export async function shareList(listId: string): Promise<Note | null> {
     if ((error as Error).name === 'AbortError') return null;
   }
   if (await copy(url)) return { text: 'Share link copied' };
-  return { text: `Copy this link to share it: ${url}`, keep: true };
+  return { text: `Copy this link: ${url}`, keep: true };
 }
 
 export function openShop(value: string): void {

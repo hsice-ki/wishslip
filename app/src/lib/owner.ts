@@ -8,14 +8,13 @@ import { moveMessage } from './wishes';
 /** What every owner action tells a screen: where to go, whether the keys stuck, what to say. */
 export type Outcome = { openId: string | null; saved: boolean; message: string };
 
-const UNSAVED = 'This device would not save your edit rights. Copy the edit link now.';
+export const UNSAVED = 'Edit link not saved. Copy it now.';
 
 const outcome = (openId: string | null, saved: boolean, message: string): Outcome => ({
   openId,
   saved,
-  message: saved
-    ? message
-    : `${message === 'List created' ? '' : `${message.replace(/\.?$/, '.')} `}${UNSAVED}`,
+  // The warning replaces the news, since only one of them fits and it needs acting on.
+  message: saved ? message : UNSAVED,
 });
 
 /** The device's main wishlist id, only while its key can be read. */

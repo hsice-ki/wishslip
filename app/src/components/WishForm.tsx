@@ -3,7 +3,7 @@ import { View } from 'react-native';
 
 import { Button, Choices, Field, Notice, styles } from './ui';
 import { WishPicture } from './WishCard';
-import { api, ApiError, errorMessage } from '@/lib/api';
+import { api, ApiError, briefReason, errorMessage } from '@/lib/api';
 import type { Say } from '@/lib/flash';
 import { webOrigin } from '@/lib/links';
 import { createLookup, filledIn, lookupProblem, relinked, startDraft, typed } from '@/lib/lookup';
@@ -111,9 +111,8 @@ export function WishForm({ initial, submitLabel, onSubmit, blocked, say }: Props
       });
     } catch (error) {
       const verb = initial?.id ? 'saved' : 'added';
-      const failed = `The wish was not ${verb}. ${errorMessage(error)}`;
-      if (say) say(failed, true);
-      else setSaveError(failed);
+      if (say) say(`Wish not ${verb}. ${briefReason(error)}`, true);
+      else setSaveError(`The wish was not ${verb}. ${errorMessage(error)}`);
     } finally {
       setSaving(false);
     }

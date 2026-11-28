@@ -1,4 +1,11 @@
-import { api, ApiError, DATE_PAST, DATE_TOO_LATE, errorMessage } from '@/lib/api';
+import {
+  api,
+  ApiError,
+  briefReason,
+  DATE_PAST,
+  DATE_TOO_LATE,
+  errorMessage,
+} from '@/lib/api';
 
 const reply = (status: number, body?: unknown) =>
   ({
@@ -141,5 +148,29 @@ describe('error messages', () => {
     const date = 'eventDate must be a real date as YYYY-MM-DD';
     expect(new ApiError('bad_request', 400, date).field).toBe('eventDate');
     expect(new ApiError('conflict', 409, 'This list is full').field).toBeUndefined();
+  });
+});
+
+describe('toast reasons', () => {
+  const failed = (code: ApiError['code'], message = 'raw server text') =>
+    briefReason(new ApiError(code, 400, message));
+
+  it.each<[ApiError['code'], string]>([
+    ['network', 'Check your connection.'],
+    ['forbidden', 'Edit link is wrong.'],
+    ['unauthorized', 'Edit link is wrong.'],
+    ['not_found', 'It was removed.'],
+    ['gone', 'It was removed.'],
+    ['rate_limited', 'Try again later.'],
+    ['bad_request', 'Check the details.'],
+    ['conflict', 'Try again.'],
+    ['unknown', 'Try again.'],
+  ])('gives %s a few words', (code, words) => expect(failed(code)).toBe(words));
+
+  it('names a full or ended list, and device storage', () => {
+    expect(failed('conflict', 'This list is full')).toBe('The list is full.');
+    expect(failed('conflict', 'This list has ended')).toBe('The list has ended.');
+    const device = Object.assign(new Error('long text'), { name: 'EditSaveError' });
+    expect(briefReason(device)).toBe('Allow storage first.');
   });
 });

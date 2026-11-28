@@ -116,6 +116,22 @@ export function errorMessage(error: unknown): string {
   return MESSAGES.unknown;
 }
 
+/** A toast has two narrow lines, so it gets a few words where a page gets `errorMessage`. */
+export function briefReason(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.message === 'This list is full') return 'The list is full.';
+    if (/^This list has ended/.test(error.message)) return 'The list has ended.';
+    if (error.code === 'network') return 'Check your connection.';
+    if (isRefused(error)) return 'Edit link is wrong.';
+    if (isGone(error)) return 'It was removed.';
+    if (error.code === 'rate_limited') return 'Try again later.';
+    if (error.code === 'bad_request') return 'Check the details.';
+  }
+  if (error instanceof Error && error.name === 'EditSaveError') return 'Allow storage first.';
+  if (error instanceof Error && error.name === 'EditKeyError') return 'Edit key unreadable.';
+  return 'Try again.';
+}
+
 export const isGone = (error: unknown) =>
   error instanceof ApiError && (error.code === 'not_found' || error.code === 'gone');
 

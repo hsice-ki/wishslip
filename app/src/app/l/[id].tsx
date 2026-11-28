@@ -6,7 +6,7 @@ import type Animated from 'react-native-reanimated';
 import { OwnerView } from '@/components/OwnerView';
 import { Button, ErrorState, Loading, Screen, Toast, useToast } from '@/components/ui';
 import { ViewerView } from '@/components/ViewerView';
-import { errorMessage, isGone, isRefused } from '@/lib/api';
+import { briefReason, errorMessage, isGone, isRefused } from '@/lib/api';
 import { takeFlash } from '@/lib/flash';
 import type { Note } from '@/lib/flash';
 import { forgetList, isEditKeyError, loadList } from '@/lib/owner';
@@ -23,7 +23,7 @@ function ListScreen({ id }: { id: string }) {
   const { note, say } = useToast(() => takeFlash(id));
   // A failed refresh of a list already on screen.
   const stale = useMemo<Note | null>(
-    () => (error ? { text: `Could not refresh. ${errorMessage(error)}`, keep: true } : null),
+    () => (error ? { text: `Could not refresh. ${briefReason(error)}`, keep: true } : null),
     [error],
   );
   const [dismissed, setDismissed] = useState<Note | null>(null);
