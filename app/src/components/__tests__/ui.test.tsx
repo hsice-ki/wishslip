@@ -1,9 +1,10 @@
 import { act } from 'react';
 import type { ReactElement } from 'react';
-import { StyleSheet } from 'react-native';
+import { Platform, StyleSheet } from 'react-native';
 import { createRoot } from 'test-renderer';
 
-import { Button, Choices, Field, Sheet, styles, TextLink } from '../ui';
+import { Button, Choices, Field, Sheet, styles, TextLink, Toggle } from '../ui';
+import { colorsFor } from '@/lib/theme';
 
 // ui.tsx borrows one view from each, and the real packages need a native runtime.
 jest.mock('react-native-reanimated', () => ({
@@ -79,4 +80,28 @@ test('a sheet keeps its last control above the bottom system bar', async () => {
   expect(StyleSheet.flatten(scroll.props.contentContainerStyle).paddingBottom).toBe(
     styles.sheetContent.paddingBottom + 48,
   );
+});
+
+const colors = colorsFor('plain', 'light');
+const switches = (
+  <>
+    <Toggle label="Off" value={false} onChange={() => {}} />
+    <Toggle label="On" value onChange={() => {}} />
+  </>
+);
+
+test('on iOS the switch thumb is card on a control or accent track', async () => {
+  const find = await render(switches);
+  expect(find('Off')).toMatchObject({ thumbTintColor: colors.card, tintColor: colors.control });
+  expect(find('On')).toMatchObject({ thumbTintColor: colors.card, onTintColor: colors.mark });
+  expect(find('Off').style).toContainEqual(
+    expect.objectContaining({ backgroundColor: colors.control }),
+  );
+});
+
+test('on Android the overhanging switch thumb never matches the row behind it', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const find = await render(switches);
+  expect(find('Off').thumbTintColor ?? find('Off').thumbColor).toBe(colors.muted);
+  expect(find('On').thumbTintColor ?? find('On').thumbColor).toBe(colors.mark);
 });

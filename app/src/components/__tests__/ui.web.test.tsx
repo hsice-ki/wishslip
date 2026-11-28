@@ -2,6 +2,7 @@ import { act, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
+import { Pressable } from 'react-native';
 
 import { DateField } from '../DateField';
 import { installWebStyles } from '../theming';
@@ -15,7 +16,9 @@ import {
   Screen,
   Sheet,
   TextLink,
+  Toggle,
 } from '../ui';
+import { colorsFor } from '@/lib/theme';
 
 // ui.tsx borrows one view from each, and the real packages need a native runtime.
 jest.mock('react-native-reanimated', () => ({
@@ -124,6 +127,50 @@ test('chips report which one is pressed', () => {
   );
   expect(button('Theme: Plain').getAttribute('aria-pressed')).toBe('true');
   expect(button('Theme: Eid').disabled).toBe(true);
+});
+
+function Row({ onRow }: { onRow: () => void }) {
+  const [on, setOn] = useState(false);
+  return (
+    <Pressable tabIndex={-1} onPress={onRow}>
+      <Toggle label="Eid theme" value={on} onChange={setOn} />
+    </Pressable>
+  );
+}
+
+test('a switch is a named button that toggles once inside a pressable row', () => {
+  const onRow = jest.fn();
+  render(<Row onRow={onRow} />);
+  const control = one<HTMLButtonElement>('button[role="switch"][aria-label="Eid theme"]');
+  expect(control.type).toBe('button');
+  expect(control.getAttribute('aria-checked')).toBe('false');
+  click(control);
+  expect(control.getAttribute('aria-checked')).toBe('true');
+  // The browser turns these keys into a click on the button, so the row must not act on them.
+  for (const key of ['Enter', ' ']) {
+    act(() => {
+      control.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      control.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
+    });
+  }
+  expect(onRow).not.toHaveBeenCalled();
+});
+
+test('a switch paints its track and thumb from tokens, with no shadow', () => {
+  const rgb = (hex: string) =>
+    `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+  const colors = colorsFor('plain', 'light');
+  render(<Row onRow={() => {}} />);
+  const control = one('[role="switch"]');
+  const track = control.firstElementChild as HTMLElement;
+  const thumb = track.firstElementChild as HTMLElement;
+  expect(track.style.backgroundColor).toBe(rgb(colors.control));
+  expect(track.style.justifyContent).toBe('flex-start');
+  expect(thumb.style.backgroundColor).toBe(rgb(colors.card));
+  click(control);
+  expect(track.style.backgroundColor).toBe(rgb(colors.mark));
+  expect(track.style.justifyContent).toBe('flex-end');
+  for (const part of [control, track, thumb]) expect(part.style.boxShadow).toBe('');
 });
 
 test('a screen sets the page title and has one main, a header and one h1', () => {
