@@ -1,8 +1,9 @@
 import { act } from 'react';
 import type { ReactElement } from 'react';
+import { StyleSheet } from 'react-native';
 import { createRoot } from 'test-renderer';
 
-import { Button, Choices, Field, TextLink } from '../ui';
+import { Button, Choices, Field, Sheet, styles, TextLink } from '../ui';
 
 // ui.tsx borrows one view from each, and the real packages need a native runtime.
 jest.mock('react-native-reanimated', () => ({
@@ -11,6 +12,10 @@ jest.mock('react-native-reanimated', () => ({
 }));
 jest.mock('react-native-gesture-handler', () => ({
   GestureHandlerRootView: require('react-native').View,
+}));
+jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 48, left: 0 }),
 }));
 
 const mockPush = jest.fn();
@@ -23,10 +28,15 @@ jest.mock('expo-router', () => {
   };
 });
 
-async function render(node: ReactElement) {
+async function mount(node: ReactElement) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const root = createRoot();
   await act(async () => root.render(node));
+  return root;
+}
+
+async function render(node: ReactElement) {
+  const root = await mount(node);
   return (label: string) =>
     root.container.queryAll((node) => node.props.accessibilityLabel === label)[0].props;
 }
@@ -56,4 +66,17 @@ test('on native links, disabled buttons, chips and fields keep their names and s
   expect(find('Privacy Policy').accessibilityRole).toBe('link');
   expect(find('Open edit link').accessibilityState.disabled).toBe(true);
   expect(find('Title').accessibilityHint).toBe('Shown to friends.');
+});
+
+test('a sheet keeps its last control above the bottom system bar', async () => {
+  const root = await mount(
+    <Sheet title="Edit wish" onClose={() => {}}>
+      {null}
+    </Sheet>,
+  );
+  // The Jest ScrollView leaves contentContainerStyle on the scroll view itself.
+  const [scroll] = root.container.queryAll((node) => !!node.props.contentContainerStyle);
+  expect(StyleSheet.flatten(scroll.props.contentContainerStyle).paddingBottom).toBe(
+    styles.sheetContent.paddingBottom + 48,
+  );
 });
