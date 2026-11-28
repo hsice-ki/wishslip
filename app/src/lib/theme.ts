@@ -25,6 +25,9 @@ export const base = {
   },
 };
 
+/** The status bar text contrasts with the ground drawn behind it. */
+export const statusBarStyle = (scheme: Scheme) => (scheme === 'dark' ? 'light' : 'dark');
+
 export const accents: Record<Theme, Record<Scheme, string>> = {
   plain: { light: '#2C6E74', dark: '#6FB3B9' },
   birthday: { light: '#C98D10', dark: '#E0A83A' },
