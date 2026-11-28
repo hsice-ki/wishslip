@@ -487,7 +487,8 @@ export function Sheet({
         focus(heading.current, { preventScroll: true });
       }
     });
-    watch.observe(panel.current as unknown as HTMLElement, {
+    // The parent of the panel, so the toast above it is watched too.
+    watch.observe((panel.current as unknown as HTMLElement).parentElement!, {
       subtree: true,
       childList: true,
       attributeFilter: ['disabled'],
@@ -514,11 +515,20 @@ export function Sheet({
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.backdrop}
+          // Here rather than on the panel, so VoiceOver reaches the toast beside it.
+          accessibilityViewIsModal
           {...themeData(theme)}
         >
+          {/* Its own room above the panel, so a toast never covers the sheet's controls. */}
+          {host?.toast ? (
+            <SafeAreaView edges={['top']} style={styles.grows}>
+              <View style={styles.aboveSheet}>
+                <Layer.Provider value="sheet">{host.toast}</Layer.Provider>
+              </View>
+            </SafeAreaView>
+          ) : null}
           <View
             ref={panel}
-            accessibilityViewIsModal
             aria-label={web ? undefined : title}
             style={[styles.sheet, { backgroundColor: colors.card }]}
           >
@@ -540,14 +550,6 @@ export function Sheet({
               </View>
               {children}
             </Animated.ScrollView>
-            {/* Inside the dialog, so it is above the backdrop and within the focus trap. */}
-            {host?.toast ? (
-              <SafeAreaView edges={['bottom']} style={styles.dock}>
-                <View style={styles.dockColumn}>
-                  <Layer.Provider value="sheet">{host.toast}</Layer.Provider>
-                </View>
-              </SafeAreaView>
-            ) : null}
           </View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
@@ -601,9 +603,11 @@ export function Toast({
   const { colors } = useTheme();
   const main = useContext(MainContext);
   const layer = useContext(Layer);
-  // A sheet leaves earlier messages to the screen, so it never opens with one over its buttons.
+  // A sheet shows only what happens while it is open. Earlier messages wait on the screen.
   const [earlier] = useState(() => (layer === 'sheet' ? latest : null));
   const note = layer === 'covered' || latest === earlier ? null : latest;
+  // The room above a sheet is short: two lines on screen, the whole text to screen readers.
+  const short = layer === 'sheet';
   // Held per note, so a pointer left resting on the spot does not hold the next one.
   const [hovered, setHovered] = useState<Note | null>(null);
   const [focused, setFocused] = useState<Note | null>(null);
@@ -651,7 +655,12 @@ export function Toast({
       {...watch}
       style={
         note
-          ? [styles.notice, styles.toast, { borderColor: colors.mark, backgroundColor: colors.card }]
+          ? [
+              styles.notice,
+              styles.toast,
+              short && styles.toastShort,
+              { borderColor: colors.mark, backgroundColor: colors.card },
+            ]
           : null
       }
     >
@@ -659,9 +668,9 @@ export function Toast({
       <View
         aria-live="polite"
         accessibilityLiveRegion="polite"
-        style={note ? styles.toastText : null}
+        style={note ? [styles.toastText, short && styles.toastTextShort] : null}
       >
-        {note ? <T>{note.text}</T> : null}
+        {note ? <T numberOfLines={short ? 2 : undefined}>{note.text}</T> : null}
       </View>
       {note ? (
         <View style={styles.toastActions}>
@@ -813,6 +822,7 @@ export const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 720,
     maxHeight: '90%',
+    flexShrink: 1,
     alignSelf: 'center',
     borderTopLeftRadius: 14,
     borderTopRightRadius: 14,
@@ -837,7 +847,21 @@ export const styles = StyleSheet.create({
     pointerEvents: 'box-none',
   },
   toast: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
+  toastShort: { flexWrap: 'nowrap', paddingVertical: 4 },
   toastText: { flexGrow: 1, flexShrink: 1, flexBasis: 200 },
+  toastTextShort: { flexBasis: 0 },
+  grows: { flexGrow: 1 },
+  // 64 holds a two-line toast, so the panel gives way before the two could overlap.
+  aboveSheet: {
+    flexGrow: 1,
+    justifyContent: 'flex-end',
+    minHeight: 64,
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+  },
   toastActions: { flexDirection: 'row', gap: 8, marginLeft: 'auto' },
   state: { paddingVertical: 32, alignItems: 'center', gap: 12 },
   row: {
