@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 
+import { DateField } from '../DateField';
 import { installWebStyles } from '../theming';
 import {
   Button,
@@ -98,6 +99,14 @@ test('a field has a real label and its hint describes the input', () => {
   expect(input.labels?.[0].textContent).toBe('Edit link');
   const hint = document.getElementById(input.getAttribute('aria-describedby')!);
   expect(hint?.textContent).toBe('Paste a link.');
+});
+
+test('the date field shows its hint and the hint describes the input', () => {
+  render(<DateField value="" onChange={() => {}} min="2026-11-29" max="2031-11-28" />);
+  const input = one<HTMLInputElement>('input[type="date"]');
+  expect(input.labels?.[0].textContent).toBe('Date (optional)');
+  const hint = document.getElementById(input.getAttribute('aria-describedby')!);
+  expect(hint?.textContent).toBe('Year-month-day, from 2026-11-29 to 2031-11-28');
 });
 
 test('chips report which one is pressed', () => {
