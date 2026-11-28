@@ -327,6 +327,18 @@ describe('toast over a sheet', () => {
     expect(shown()).toHaveLength(0);
   });
 
+  test('inside a sheet it sits above the panel, in two lines with the whole text kept', () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Move later'));
+    const [live] = shown();
+    const heading = one('[role="dialog"] h2');
+    expect(live.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const text = live.firstElementChild!;
+    expect(getComputedStyle(text).getPropertyValue('-webkit-line-clamp')).toBe('2');
+    expect(text.textContent).toBe('Order saved');
+  });
+
   test('an earlier message waits under the sheet and comes back after it', () => {
     render(<SheetToasting />);
     click(button('Star'));
