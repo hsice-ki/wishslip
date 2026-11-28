@@ -1,5 +1,17 @@
-import { router, Stack } from 'expo-router';
-import type { ReactNode } from 'react';
+import { Link, router, Stack, useFocusEffect } from 'expo-router';
+import type { Href } from 'expo-router';
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import type { ComponentRef, ReactNode, Ref, RefObject } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -11,14 +23,32 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { PressableProps, StyleProp, TextInputProps, TextProps, ViewStyle } from 'react-native';
+import type {
+  GestureResponderEvent,
+  PressableProps,
+  StyleProp,
+  TextInputProps,
+  TextProps,
+  ViewStyle,
+} from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import type { AnimatedRef } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemeProvider, themeData, useTheme } from './theming';
+import { openShop } from '@/lib/links';
 import type { Theme } from '@/lib/types';
+
+const web = Platform.OS === 'web';
+/** Props only the DOM understands, left off native views. */
+const onWeb = (props: object) => (web ? props : {});
+const focus = (node: unknown, options?: FocusOptions) => {
+  if (web) (node as HTMLElement | null)?.focus(options);
+};
+
+/** Gives a pressable that is neither a button nor a link the web hover style. */
+export const hoverable = onWeb({ dataSet: { wsHover: 'true' } });
 
 export const fonts = {
   regular: 'HankenGrotesk_400Regular',
@@ -34,7 +64,11 @@ const variants = StyleSheet.create({
   small: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
 });
 
-type TProps = TextProps & { variant?: keyof typeof variants; muted?: boolean };
+type TProps = TextProps & {
+  variant?: keyof typeof variants;
+  muted?: boolean;
+  ref?: Ref<ComponentRef<typeof Text>>;
+};
 
 export function T({ variant = 'body', muted, style, ...props }: TProps) {
   const { colors } = useTheme();
@@ -51,9 +85,43 @@ export function T({ variant = 'body', muted, style, ...props }: TProps) {
   );
 }
 
-export const pointer = (Platform.OS === 'web' ? { cursor: 'pointer' } : {}) as ViewStyle;
+type TapProps = PressableProps & {
+  /** Where it navigates: a real anchor on web. An http address is a shop page in a new tab. */
+  href?: Href;
+  replace?: boolean;
+  ref?: Ref<ComponentRef<typeof View>>;
+};
 
-type ButtonProps = Omit<PressableProps, 'style' | 'children'> & {
+/** The one pressable that can also be a link. */
+export function Tap({ href, replace, ...props }: TapProps) {
+  if (!href) return <Pressable {...props} />;
+  if (typeof href === 'string' && /^https?:/i.test(href)) {
+    const external = web
+      ? // Without the link role, a button role would render a <button> and drop the address.
+        { href, role: 'link', hrefAttrs: { target: '_blank', rel: 'noopener noreferrer' } }
+      : { onPress: () => openShop(href) };
+    return <Pressable {...props} {...(external as PressableProps)} />;
+  }
+  const { style, ...rest } = props;
+  return (
+    <Link href={href} replace={replace} push={!replace} asChild>
+      <Anchor {...rest} look={style} />
+    </Link>
+  );
+}
+
+// Link's prop merge drops a function style, so the style travels as `look`.
+function Anchor({
+  look,
+  style: _,
+  role,
+  ...props
+}: PressableProps & { look?: PressableProps['style'] }) {
+  // Native keeps the caller's accessibilityRole instead of the link role Link adds.
+  return <Pressable {...props} {...onWeb({ role })} style={look} />;
+}
+
+type ButtonProps = Omit<TapProps, 'style' | 'children'> & {
   label: string;
   kind?: 'primary' | 'secondary' | 'quiet';
   busy?: boolean;
@@ -65,17 +133,18 @@ export function Button({ label, kind = 'secondary', busy, disabled, style, ...pr
   const off = !!disabled || !!busy;
   const color = kind === 'primary' ? colors.onAccent : colors.ink;
   return (
-    <Pressable
+    <Tap
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: off, busy: !!busy }}
       disabled={off}
+      // A filled button underlines on hover, since a background tint would replace its accent.
+      {...(kind === 'primary' ? onWeb({ dataSet: { wsFill: 'true' } }) : {})}
       {...props}
       style={({ pressed }) => [
         styles.button,
-        !off && pointer,
         kind === 'primary' && { backgroundColor: colors.accent },
-        kind === 'secondary' && { borderWidth: 1, borderColor: colors.muted },
+        kind === 'secondary' && { borderWidth: 1, borderColor: colors.control },
         { opacity: off ? 0.5 : pressed ? 0.75 : 1 },
         style,
       ]}
@@ -84,34 +153,107 @@ export function Button({ label, kind = 'secondary', busy, disabled, style, ...pr
       <T variant="wish" style={{ color, textAlign: 'center' }}>
         {label}
       </T>
-    </Pressable>
+    </Tap>
+  );
+}
+
+/** A destructive button that asks first. Focus moves to Cancel, and back again after it. */
+export function ConfirmButton({
+  label,
+  question,
+  confirmLabel,
+  busy,
+  disabled,
+  onConfirm,
+  children,
+}: {
+  label: string;
+  question: string;
+  confirmLabel: string;
+  busy?: boolean;
+  disabled?: boolean;
+  onConfirm: () => void;
+  /** Shown between the question and the answers, for an error. */
+  children?: ReactNode;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  // The trigger before the swap, Cancel after it.
+  const target = useRef<ComponentRef<typeof View>>(null);
+  const swapped = useRef(false);
+  useLayoutEffect(() => {
+    if (swapped.current) focus(target.current);
+  }, [confirming]);
+  function swap(next: boolean) {
+    swapped.current = true;
+    setConfirming(next);
+  }
+
+  // The keys stop React reusing one button's DOM node for the other.
+  if (!confirming) {
+    return (
+      <Button
+        key="ask"
+        ref={target}
+        label={label}
+        disabled={disabled}
+        onPress={() => swap(true)}
+      />
+    );
+  }
+  return (
+    <View key="confirm" style={styles.section}>
+      <T>{question}</T>
+      {children}
+      <View style={styles.wrap}>
+        <Button label={confirmLabel} busy={busy} disabled={disabled} onPress={onConfirm} />
+        <Button
+          ref={target}
+          kind="quiet"
+          label="Cancel"
+          disabled={busy || disabled}
+          onPress={() => swap(false)}
+        />
+      </View>
+    </View>
   );
 }
 
 /** Text that navigates. */
-export function TextLink({ label, onPress }: { label: string; onPress: () => void }) {
+export function TextLink({ label, href }: { label: string; href: Href }) {
   return (
-    <Pressable
+    <Tap
       accessibilityRole="link"
       accessibilityLabel={label}
-      onPress={onPress}
-      style={({ pressed }) => [styles.link, pointer, { opacity: pressed ? 0.6 : 1 }]}
+      href={href}
+      style={({ pressed }) => [styles.link, { opacity: pressed ? 0.6 : 1 }]}
     >
       <T style={{ textDecorationLine: 'underline' }}>{label}</T>
-    </Pressable>
+    </Tap>
   );
+}
+
+/** A field name. On web a <label> tied to the input with this id. */
+export function Label({ htmlFor, children }: { htmlFor: string; children: string }) {
+  const text = (
+    <T variant="small" muted>
+      {children}
+    </T>
+  );
+  return web ? createElement('label', { htmlFor, style: { alignSelf: 'flex-start' } }, text) : text;
 }
 
 type FieldProps = TextInputProps & { label: string; hint?: string };
 
 export function Field({ label, hint, style, multiline, ...props }: FieldProps) {
   const { colors } = useTheme();
+  const id = useId();
+  const hintId = `${id}hint`;
   return (
     <View style={styles.field}>
-      <T variant="small" muted>
-        {label}
-      </T>
+      <Label htmlFor={id}>{label}</Label>
       <TextInput
+        // accessibilityHint does nothing on web.
+        {...onWeb({ id, 'aria-describedby': hint ? hintId : undefined })}
         accessibilityLabel={label}
         accessibilityHint={hint}
         placeholderTextColor={colors.muted}
@@ -121,12 +263,12 @@ export function Field({ label, hint, style, multiline, ...props }: FieldProps) {
         style={[
           styles.input,
           multiline && styles.multiline,
-          { color: colors.ink, borderColor: colors.muted, backgroundColor: colors.card },
+          { color: colors.ink, borderColor: colors.control, backgroundColor: colors.card },
           style,
         ]}
       />
       {hint ? (
-        <T variant="small" muted>
+        <T variant="small" muted id={hintId}>
           {hint}
         </T>
       ) : null}
@@ -164,14 +306,13 @@ export function Choices<V extends string>({
               accessibilityState={{ selected, disabled: !!option.disabled }}
               disabled={option.disabled}
               onPress={() => onChange(option.value)}
-              style={[
+              style={({ pressed }) => [
                 styles.chip,
-                pointer,
                 {
-                  borderColor: selected ? colors.mark : colors.line,
+                  borderColor: selected ? colors.mark : colors.control,
                   borderWidth: selected ? 2 : 1,
                   backgroundColor: colors.card,
-                  opacity: option.disabled ? 0.5 : 1,
+                  opacity: option.disabled ? 0.5 : pressed ? 0.75 : 1,
                 },
               ]}
             >
@@ -184,10 +325,35 @@ export function Choices<V extends string>({
   );
 }
 
-export function goBack() {
+/** A real <header> on web. Native has no such element. */
+export function Header({ children }: { children: ReactNode }) {
+  if (!web) return <>{children}</>;
+  return createElement('header', { style: { display: 'flex', flexDirection: 'column' } }, children);
+}
+
+function goBack() {
   if (router.canGoBack()) router.back();
   else router.replace('/');
 }
+
+/** Props for a control that goes back. On web it is a link home that prefers history. */
+export function backLink(): Pick<TapProps, 'href' | 'replace' | 'onPress'> {
+  if (!web) return { onPress: goBack };
+  return {
+    href: '/',
+    replace: true,
+    onPress: (event: GestureResponderEvent) => {
+      const click = event as unknown as MouseEvent;
+      // A modified click opens the link in a new tab, so leave it to the browser.
+      if (click.metaKey || click.ctrlKey || click.shiftKey || !router.canGoBack()) return;
+      click.preventDefault();
+      router.back();
+    },
+  };
+}
+
+/** The screen's <main>, so a sheet can hand focus back to it. */
+const MainContext = createContext<RefObject<ComponentRef<typeof View> | null> | null>(null);
 
 type ScreenProps = {
   theme?: Theme;
@@ -207,6 +373,13 @@ export function Screen(props: ScreenProps) {
 
 function ScreenBody({ documentTitle, back = true, children, scrollRef }: ScreenProps) {
   const { theme, colors } = useTheme();
+  const main = useRef<ComponentRef<typeof View>>(null);
+  // Stack options do not reach document.title.
+  useFocusEffect(
+    useCallback(() => {
+      if (web) document.title = documentTitle;
+    }, [documentTitle]),
+  );
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: colors.ground }]} {...themeData(theme)}>
       <Stack.Screen options={{ title: documentTitle }} />
@@ -220,16 +393,20 @@ function ScreenBody({ documentTitle, back = true, children, scrollRef }: ScreenP
           contentContainerStyle={styles.content}
         >
           {back ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-              onPress={goBack}
-              style={[styles.back, pointer]}
-            >
-              <T>‹ Back</T>
-            </Pressable>
+            <Header>
+              <Tap
+                accessibilityRole="button"
+                accessibilityLabel="Back"
+                {...backLink()}
+                style={styles.back}
+              >
+                <T>‹ Back</T>
+              </Tap>
+            </Header>
           ) : null}
-          {children}
+          <View ref={main} {...onWeb({ role: 'main' })} style={styles.main}>
+            <MainContext.Provider value={main}>{children}</MainContext.Provider>
+          </View>
         </Animated.ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -246,8 +423,48 @@ export function Sheet({
   children: ReactNode;
 }) {
   const { theme, colors } = useTheme();
+  const headingId = useId();
+  const heading = useRef<ComponentRef<typeof Text>>(null);
+  const panel = useRef<ComponentRef<typeof View>>(null);
+  const main = useContext(MainContext);
+  // Android 15+ and iOS draw the sheet under the system bar, outside any SafeAreaView.
+  const { bottom } = useSafeAreaInsets();
+  // Read during the first render, before anything in the sheet takes focus.
+  const [opener] = useState(() => (web ? (document.activeElement as HTMLElement | null) : null));
+
+  useEffect(() => {
+    if (!web) return;
+    // A focused control that disappears or turns disabled would drop focus to the page.
+    const watch = new MutationObserver(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.matches(':disabled')) {
+        // No scroll: this can fire while someone is further down the form.
+        focus(heading.current, { preventScroll: true });
+      }
+    });
+    watch.observe(panel.current as unknown as HTMLElement, {
+      subtree: true,
+      childList: true,
+      attributeFilter: ['disabled'],
+    });
+    return () => {
+      watch.disconnect();
+      const page = main?.current as unknown as HTMLElement | null | undefined;
+      // After the modal's focus trap has let go.
+      setTimeout(() => restoreFocus(opener, page));
+    };
+  }, [main, opener]);
+
   return (
-    <Modal transparent visible animationType="none" onRequestClose={onClose}>
+    <Modal
+      transparent
+      visible
+      animationType="none"
+      onRequestClose={onClose}
+      onShow={() => focus(heading.current)}
+      // These reach the element with role="dialog".
+      {...onWeb({ 'aria-labelledby': headingId })}
+    >
       <GestureHandlerRootView style={styles.fill}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -255,16 +472,26 @@ export function Sheet({
           {...themeData(theme)}
         >
           <View
+            ref={panel}
             accessibilityViewIsModal
-            aria-label={title}
+            aria-label={web ? undefined : title}
             style={[styles.sheet, { backgroundColor: colors.card }]}
           >
             <Animated.ScrollView
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.sheetContent}
+              contentContainerStyle={[
+                styles.sheetContent,
+                { paddingBottom: styles.sheetContent.paddingBottom + bottom },
+              ]}
             >
               <View style={styles.between}>
-                <T variant="heading" style={styles.grow}>
+                <T
+                  ref={heading}
+                  id={headingId}
+                  variant="heading"
+                  style={styles.grow}
+                  {...onWeb({ tabIndex: -1 })}
+                >
                   {title}
                 </T>
                 <Button kind="quiet" label="Close" onPress={onClose} />
@@ -276,6 +503,18 @@ export function Sheet({
       </GestureHandlerRootView>
     </Modal>
   );
+}
+
+function restoreFocus(opener: HTMLElement | null, page: HTMLElement | null | undefined) {
+  // Another sheet opened in the meantime and owns focus.
+  if (document.querySelector('[role="dialog"]')) return;
+  if (opener?.isConnected && opener !== document.body && !opener.matches(':disabled')) {
+    return opener.focus();
+  }
+  // The opener is gone, or the sheet opened by itself: start again at the page heading.
+  const title = page?.querySelector('h1');
+  title?.setAttribute('tabindex', '-1');
+  title?.focus();
 }
 
 export function Notice({ text, children }: { text: string | null; children?: ReactNode }) {
@@ -293,12 +532,16 @@ export function Notice({ text, children }: { text: string | null; children?: Rea
   );
 }
 
-export function Loading({ label }: { label: string }) {
+/** Pass `page` when this is all the screen shows, so the screen still has its h1. */
+export function Loading({ label, page }: { label: string; page?: boolean }) {
   const { colors } = useTheme();
+  const h1 = page ? { accessibilityRole: 'header' as const, ...onWeb({ 'aria-level': 1 }) } : {};
   return (
     <View style={styles.state}>
       <ActivityIndicator color={colors.mark} />
-      <T muted>{label}</T>
+      <T muted {...h1}>
+        {label}
+      </T>
     </View>
   );
 }
@@ -307,16 +550,19 @@ export function ErrorState({
   title,
   message,
   onRetry,
+  page,
   children,
 }: {
   title: string;
   message: string;
   onRetry?: () => void;
+  /** This error is the whole screen, so its title is the h1. */
+  page?: boolean;
   children?: ReactNode;
 }) {
   return (
     <View style={styles.state} role="alert">
-      <T variant="heading" style={styles.center}>
+      <T variant={page ? 'title' : 'heading'} style={styles.center}>
         {title}
       </T>
       <T muted style={styles.center}>
@@ -344,7 +590,17 @@ export const styles = StyleSheet.create({
   grow: { flex: 1 },
   center: { textAlign: 'center' },
   content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, gap: 16 },
-  back: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  main: { gap: 16 },
+  back: {
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    // The hover tint gets some room while the text stays on the gutter.
+    marginLeft: -8,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
   button: {
     minHeight: 44,
     minWidth: 44,
@@ -356,7 +612,14 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-  link: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  link: {
+    minHeight: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    marginLeft: -8,
+    paddingHorizontal: 8,
+    borderRadius: 10,
+  },
   field: { gap: 4 },
   input: {
     minHeight: 44,

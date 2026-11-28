@@ -1,7 +1,9 @@
 import { Image } from 'expo-image';
+import type { Href } from 'expo-router';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -10,8 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { useTheme } from './theming';
-import { pointer, T } from './ui';
-import { openShop } from '@/lib/links';
+import { T, Tap } from './ui';
 import type { Item } from '@/lib/types';
 import { toHttpUrl } from '@/lib/wishes';
 
@@ -25,12 +26,18 @@ function useImage(value: string | null) {
   return { uri: uri && uri !== failed ? uri : null, onError: () => setFailed(uri) };
 }
 
-export function WishPicture({ wish }: { wish: Pick<Item, 'title' | 'imageUrl' | 'siteIcon' | 'siteName'> }) {
+export function WishPicture({
+  wish,
+  style,
+}: {
+  wish: Pick<Item, 'title' | 'imageUrl' | 'siteIcon' | 'siteName'>;
+  style?: StyleProp<ViewStyle>;
+}) {
   const { colors } = useTheme();
   const picture = useImage(wish.imageUrl);
   const icon = useImage(wish.siteIcon);
   return (
-    <View style={[styles.picture, { backgroundColor: colors.card }]}>
+    <View style={[styles.picture, { backgroundColor: colors.card }, style]}>
       {picture.uri ? (
         <Image
           source={{ uri: picture.uri }}
@@ -100,21 +107,22 @@ export function WishCard({ wish, children }: Props) {
   const dip = (to: number) => {
     if (!reduced) scale.value = withTiming(to, { duration: 120 });
   };
-  const { url } = wish;
+  // Only an http(s) address becomes a link.
+  const url = wish.url ? toHttpUrl(wish.url) : null;
 
   return (
     <Animated.View style={[styles.card, { backgroundColor: colors.card }, cardStyle]}>
       {url ? (
-        <Pressable
+        <Tap
           accessibilityRole="link"
           accessibilityLabel={`Open ${wish.title} in the shop`}
-          onPress={() => openShop(url)}
+          href={url as Href}
           onPressIn={() => dip(0.98)}
           onPressOut={() => dip(1)}
-          style={pointer}
+          style={styles.shop}
         >
-          <WishPicture wish={wish} />
-        </Pressable>
+          <WishPicture wish={wish} style={styles.flush} />
+        </Tap>
       ) : (
         <WishPicture wish={wish} />
       )}
@@ -161,6 +169,9 @@ const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', margin: -GRID_GAP / 2, alignItems: 'flex-start' },
   card: { borderRadius: 14, overflow: 'hidden' },
   picture: { aspectRatio: 1, margin: 8 },
+  // The same 8px frame, split so the focus ring fits inside the card's clipped edge.
+  shop: { margin: 4, padding: 4, borderRadius: 10 },
+  flush: { margin: 0 },
   placeholder: {
     flex: 1,
     borderWidth: 1,
