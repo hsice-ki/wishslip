@@ -2,13 +2,19 @@ import { accents, base, colorsFor } from '@/lib/theme';
 import type { Item, List, Theme } from '@/lib/types';
 import {
   applyOrder,
-  earliestDate,
   expiresSoon,
   findUrl,
+  homeTitle,
+  latestDate,
+  listChanges,
+  localToday,
+  moveMessage,
+  parseEditLink,
   isRealDate,
   moveWish,
   sortWishes,
   toHttpUrl,
+  tomorrowUtc,
   tokenFromUrl,
   visibleItems,
 } from '@/lib/wishes';
@@ -91,8 +97,18 @@ describe('dates and links', () => {
     expect(expiresSoon(list(), now)).toBe(false);
   });
 
-  it('accepts dates from yesterday in UTC', () => {
-    expect(earliestDate(now)).toBe('2026-12-25');
+  it('bounds new and changed dates', () => {
+    expect(localToday(new Date(2026, 0, 5, 23, 30))).toBe('2026-01-05');
+    expect(tomorrowUtc(now)).toBe('2026-12-27');
+    expect(latestDate(now)).toBe('2031-12-26');
+  });
+
+  it('words a partial move', () => {
+    expect(moveMessage(1)).toBe('Moved 1 wish.');
+    expect(moveMessage(3, 0)).toBe('Moved 3 wishes.');
+    expect(moveMessage(2, 4)).toBe(
+      'Moved 2 wishes. 4 did not fit because your wishlist is full.',
+    );
   });
 
   it('rejects impossible dates', () => {
@@ -115,6 +131,55 @@ describe('dates and links', () => {
     expect(tokenFromUrl(`https://x.test/e/L#${token}`)).toBe(token);
     expect(tokenFromUrl(`https://x.test/e/L?t=${token}`)).toBeNull();
     expect(tokenFromUrl('https://x.test/e/L#bad token')).toBeNull();
+  });
+});
+
+describe('list settings changes', () => {
+  const form = { title: 'N', theme: 'eid', occasion: 'birthday', eventDate: '2027-01-01' } as const;
+
+  it('sends only the changed fields', () => {
+    const same = { title: 'T', theme: 'plain', occasion: 'christmas', eventDate: '2026-12-25' } as const;
+    expect(listChanges(list(), same)).toEqual({});
+    expect(listChanges(list(), { ...same, eventDate: null })).toEqual({ eventDate: null });
+    expect(listChanges(list(), form)).toEqual(form);
+  });
+
+  it('limits a main wishlist to title and theme', () => {
+    const main = list({ kind: 'main', occasion: null, eventDate: null });
+    expect(listChanges(main, form)).toEqual({ title: 'N', theme: 'eid' });
+  });
+
+  it('never sends a date for an ended list', () => {
+    expect(listChanges(list({ ended: true }), form)).not.toHaveProperty('eventDate');
+  });
+});
+
+describe('two main wishlists', () => {
+  const main = list({ id: 'a', kind: 'main', title: 'My wishlist' });
+
+  it('labels only the one that is not this device’s', () => {
+    expect(homeTitle(main, 'a', 2)).toBe('My wishlist');
+    expect(homeTitle(main, 'b', 2)).toBe('My wishlist (from another device)');
+    expect(homeTitle(main, 'b', 1)).toBe('My wishlist');
+    expect(homeTitle(list({ id: 'c' }), 'a', 2)).toBe('T');
+  });
+});
+
+describe('pasted edit links', () => {
+  const token = 'abcdefghijklmnop_-12';
+
+  it('reads web and app scheme links', () => {
+    for (const link of [`https://x.test/e/L-1_a#${token}`, ` wishslip://e/L-1_a#${token}\n`]) {
+      expect(parseEditLink(link)).toEqual({ id: 'L-1_a', token });
+    }
+  });
+
+  it('refuses share links and incomplete links', () => {
+    expect(parseEditLink('https://x.test/l/L')).toBeNull();
+    expect(parseEditLink(`https://x.test/l/L#${token}`)).toBeNull();
+    expect(parseEditLink('https://x.test/e/L')).toBeNull();
+    expect(parseEditLink('https://x.test/e/L#short')).toBeNull();
+    expect(parseEditLink(`https://x.test/e/a/b#${token}`)).toBeNull();
   });
 });
 

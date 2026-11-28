@@ -21,9 +21,10 @@ export function ListHeader({
     wishCount(count),
   ].filter(Boolean);
   return (
-    <View style={styles.between}>
+    // Buttons drop to their own row before they squeeze the title.
+    <View style={[styles.between, { flexWrap: 'wrap' }]}>
       <ThemeMark theme={list.theme} />
-      <View style={styles.grow}>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexBasis: 180 }}>
         <T variant="title">{list.title}</T>
         <T variant="small" muted>
           {meta.join(' · ')}

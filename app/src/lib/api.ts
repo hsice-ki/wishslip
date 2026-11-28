@@ -38,7 +38,10 @@ const MESSAGES: Record<ErrorCode, string> = {
 };
 
 export function errorMessage(error: unknown): string {
-  return error instanceof ApiError ? MESSAGES[error.code] : MESSAGES.unknown;
+  if (error instanceof ApiError) return MESSAGES[error.code];
+  // Matched by name so the API client does not depend on device storage.
+  if (error instanceof Error && error.name === 'EditKeyError') return error.message;
+  return MESSAGES.unknown;
 }
 
 export const isGone = (error: unknown) =>
@@ -115,7 +118,7 @@ export const api = {
       headers: bearer(editToken),
     }),
   moveToMain: (id: string, editToken: string, ownerKey: string) =>
-    request<{ mainListId: string; moved: number; mainEditToken?: string }>(
+    request<{ mainListId: string; moved: number; skipped?: number; mainEditToken?: string }>(
       `${listPath(id)}/move-to-main`,
       { method: 'POST', headers: { ...bearer(editToken), 'X-Owner-Key': ownerKey } },
     ),

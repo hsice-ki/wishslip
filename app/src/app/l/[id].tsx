@@ -6,7 +6,7 @@ import { OwnerView } from '@/components/OwnerView';
 import { Button, ErrorState, Loading, Notice, Screen } from '@/components/ui';
 import { ViewerView } from '@/components/ViewerView';
 import { ApiError, api, errorMessage, isGone } from '@/lib/api';
-import { storage } from '@/lib/storage';
+import { EditKeyError, storage } from '@/lib/storage';
 import { useLoad } from '@/lib/useLoad';
 
 export default function ListRoute() {
@@ -29,6 +29,7 @@ function ListScreen({ id, message }: { id: string; message: string | null }) {
   const badToken =
     error instanceof ApiError && (error.code === 'unauthorized' || error.code === 'forbidden');
   const gone = isGone(error);
+  const lostKey = error instanceof EditKeyError;
 
   async function forget() {
     await storage.forgetList(id);
@@ -42,12 +43,14 @@ function ListScreen({ id, message }: { id: string; message: string | null }) {
       documentTitle={data ? `${data.list.title} · Wishslip` : 'Wishslip'}
       scrollRef={scrollRef}
     >
-      {!data || gone || badToken ? (
+      {!data || gone || badToken || lostKey ? (
         loading ? (
           <Loading label="Loading list" />
         ) : (
           <ErrorState
-            title={gone ? 'This list is gone' : 'The list did not load'}
+            title={
+              gone ? 'This list is gone' : lostKey ? 'Edit key unreadable' : 'The list did not load'
+            }
             message={
               gone
                 ? 'It was deleted or has expired. Check the link with the person who sent it.'
@@ -57,6 +60,13 @@ function ListScreen({ id, message }: { id: string; message: string | null }) {
           >
             {gone ? <Button label="Remove from this device" onPress={forget} /> : null}
             {badToken ? <Button label="Remove edit link from this device" onPress={forget} /> : null}
+            {lostKey ? (
+              <Button
+                kind="primary"
+                label="Open an edit link"
+                onPress={() => router.push('/settings')}
+              />
+            ) : null}
           </ErrorState>
         )
       ) : (

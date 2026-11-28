@@ -1,8 +1,9 @@
 import { router } from 'expo-router';
-import { createElement, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { useState } from 'react';
+import { View } from 'react-native';
 
-import { ThemeProvider, useTheme } from '@/components/theming';
+import { DateField } from '@/components/DateField';
+import { ThemeProvider } from '@/components/theming';
 import { ThemeMark } from '@/components/ThemeMark';
 import { Button, Choices, ErrorState, Field, Loading, Notice, Screen, styles, T } from '@/components/ui';
 import { ApiError, errorMessage } from '@/lib/api';
@@ -11,7 +12,7 @@ import { storage } from '@/lib/storage';
 import { defaultThemes, extraThemeOptions, occasionNames, themeNames } from '@/lib/theme';
 import type { ListKind, Occasion, Theme } from '@/lib/types';
 import { useLoad } from '@/lib/useLoad';
-import { earliestDate, isRealDate } from '@/lib/wishes';
+import { isRealDate, latestDate, localToday } from '@/lib/wishes';
 
 export default function NewList() {
   const [theme, setTheme] = useState<Theme>('plain');
@@ -29,7 +30,8 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
   const device = useLoad(async () => {
     const mainId = await storage.mainListId();
     return {
-      hasMain: !!(mainId && (await storage.editToken(mainId))),
+      // An unreadable key still means this device has a main wishlist.
+      hasMain: !!mainId && (await storage.editToken(mainId).then(Boolean, () => true)),
       themes: await storage.extraThemes(),
     };
   });
@@ -64,7 +66,8 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
     if (!title.trim()) return setMessage('Give the list a title.');
     if (kind === 'occasion' && date) {
       if (!isRealDate(date)) return setMessage('Write the date as year-month-day, like 2027-03-14.');
-      if (date < earliestDate()) return setMessage('Pick a date that has not passed.');
+      if (date < localToday()) return setMessage('Pick a date that has not passed.');
+      if (date > latestDate()) return setMessage('Pick a date within the next 5 years.');
     }
     setBusy(true);
     setMessage(null);
@@ -133,7 +136,9 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
         onChangeText={setTitle}
         maxLength={80}
       />
-      {kind === 'occasion' ? <DateField value={date} onChange={setDate} /> : null}
+      {kind === 'occasion' ? (
+        <DateField value={date} onChange={setDate} min={localToday()} max={latestDate()} />
+      ) : null}
       {kind === 'occasion' ? <Notice text={dateError} /> : null}
       <Choices
         label="Theme"
@@ -144,47 +149,6 @@ function Form({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => v
       <ThemeMark theme={theme} />
       <Notice text={message} />
       <Button kind="primary" label="Create list" busy={busy} onPress={submit} />
-    </View>
-  );
-}
-
-/** Browsers have a date picker built in. Phones get a plain text field. */
-function DateField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const { colors } = useTheme();
-  if (Platform.OS !== 'web') {
-    return (
-      <Field
-        label="Date (optional)"
-        placeholder="2027-03-14"
-        hint="Year-month-day"
-        value={value}
-        onChangeText={onChange}
-        maxLength={10}
-        keyboardType="numbers-and-punctuation"
-      />
-    );
-  }
-  return (
-    <View style={{ gap: 4 }}>
-      <T variant="small" muted>
-        Date (optional)
-      </T>
-      {createElement('input', {
-        type: 'date',
-        'aria-label': 'Date (optional)',
-        value,
-        min: earliestDate(),
-        onChange: (event: { target: { value: string } }) => onChange(event.target.value),
-        style: {
-          minHeight: 44,
-          padding: '0 12px',
-          border: `1px solid ${colors.muted}`,
-          borderRadius: 10,
-          background: colors.card,
-          color: colors.ink,
-          font: '16px HankenGrotesk_400Regular, sans-serif',
-        },
-      })}
     </View>
   );
 }

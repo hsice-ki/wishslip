@@ -6,6 +6,7 @@ import type Animated from 'react-native-reanimated';
 import Sortable from 'react-native-sortables';
 
 import { ListHeader } from './ListHeader';
+import { ListSettings } from './ListSettings';
 import { useTheme } from './theming';
 import { Button, Empty, Notice, pointer, Sheet, styles, T } from './ui';
 import { columnsFor, GRID_GAP, WishCard } from './WishCard';
@@ -14,7 +15,14 @@ import { api, errorMessage } from '@/lib/api';
 import { copy, editLink, shareList } from '@/lib/links';
 import { storage } from '@/lib/storage';
 import type { Item, ItemInput, List, ListData } from '@/lib/types';
-import { applyOrder, expiresSoon, formatDate, moveWish, visibleItems } from '@/lib/wishes';
+import {
+  applyOrder,
+  expiresSoon,
+  formatDate,
+  moveMessage,
+  moveWish,
+  visibleItems,
+} from '@/lib/wishes';
 
 type Props = {
   data: ListData;
@@ -34,6 +42,7 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [endingOpen, setEndingOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const editing = items.find((w) => w.id === editingId);
 
   const setItems = (change: (items: Item[]) => Item[]) =>
@@ -132,10 +141,10 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
         list={list}
         count={items.length}
         action={
-          <Button
-            label="Share list"
-            onPress={async () => setMessage(await shareList(list.id))}
-          />
+          <View style={own.header}>
+            <Button label="Share list" onPress={async () => setMessage(await shareList(list.id))} />
+            <Button label="List settings" onPress={() => setSettingsOpen(true)} />
+          </View>
         }
       />
       <Notice text={message} />
@@ -196,14 +205,29 @@ export function OwnerView({ data, token, setData, reload, scrollRef, initialMess
         />
       ) : null}
 
-      {ended && endingOpen && !adding && !editing ? (
+      {settingsOpen ? (
+        <ListSettings
+          list={list}
+          token={token}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={(saved) => {
+            setData((d) => ({ ...d, list: saved }));
+            setSettingsOpen(false);
+            setMessage('List saved');
+            reload();
+          }}
+          onStale={reload}
+        />
+      ) : null}
+
+      {ended && endingOpen && !adding && !editing && !settingsOpen ? (
         <EndingSheet
           list={list}
           items={items}
           token={token}
           onClose={() => setEndingOpen(false)}
-          onKept={() => {
-            setMessage('List kept. It has no date now.');
+          onChanged={(note) => {
+            setMessage(note);
             reload();
           }}
         />
@@ -338,13 +362,14 @@ function EndingSheet({
   items,
   token,
   onClose,
-  onKept,
+  onChanged,
 }: {
   list: List;
   items: Item[];
   token: string;
   onClose: () => void;
-  onKept: () => void;
+  /** The list stays on screen and needs a fresh load. */
+  onChanged: (message: string) => void;
 }) {
   const claimed = items.filter((w) => w.claim);
   const [confirming, setConfirming] = useState(false);
@@ -369,10 +394,16 @@ function EndingSheet({
         await storage.saveEditToken(result.mainListId, result.mainEditToken);
         await storage.setMainListId(result.mainListId);
       }
+      const moved = moveMessage(result.moved, result.skipped);
+      // Wishes that did not fit stay here, so this list and its key must survive.
+      if (result.skipped) {
+        onClose();
+        onChanged(moved);
+        return;
+      }
       await storage.forgetList(list.id);
       // Without its edit token the wishlist would open as a viewer and show claims.
-      if (await storage.editToken(result.mainListId)) {
-        const moved = result.moved === 1 ? '1 wish moved' : `${result.moved} wishes moved`;
+      if (await storage.editToken(result.mainListId).catch(() => null)) {
         router.replace({ pathname: '/l/[id]', params: { id: result.mainListId, message: moved } });
       } else router.replace('/');
     });
@@ -381,7 +412,7 @@ function EndingSheet({
     run('keep', async () => {
       await api.keepList(list.id, token);
       onClose();
-      onKept();
+      onChanged('List kept. It has no date now.');
     });
 
   const destroy = () =>
@@ -436,6 +467,7 @@ function EndingSheet({
 }
 
 const own = StyleSheet.create({
+  header: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
   icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', gap: 4 },
   star: { fontSize: 24, lineHeight: 28 },

@@ -6,11 +6,11 @@ import { useTheme } from '@/components/theming';
 import { Button, Empty, ErrorState, Loading, pointer, Screen, styles, T } from '@/components/ui';
 import { api, ApiError, errorMessage, isGone } from '@/lib/api';
 import { ensureMainList, MAIN_ELSEWHERE } from '@/lib/owner';
-import { storage } from '@/lib/storage';
+import { EditKeyError, storage } from '@/lib/storage';
 import type { SavedList } from '@/lib/storage';
 import type { ListData, Theme } from '@/lib/types';
 import { useLoad } from '@/lib/useLoad';
-import { formatDate, wishCount } from '@/lib/wishes';
+import { formatDate, homeTitle, wishCount } from '@/lib/wishes';
 
 type Owned = { id: string; data?: ListData; error?: unknown };
 
@@ -88,7 +88,12 @@ function HomeBody() {
       <View style={styles.section}>
         <T variant="heading">Main wishlist</T>
         {mains.map((o) => (
-          <OwnedRow key={o.id} owned={o} onRetry={reload} />
+          <OwnedRow
+            key={o.id}
+            owned={o}
+            onRetry={reload}
+            title={o.data ? homeTitle(o.data.list, data.mainId, mains.length) : undefined}
+          />
         ))}
         {data.mainError ? (
           <ErrorState
@@ -99,7 +104,9 @@ function HomeBody() {
                 : errorMessage(data.mainError)
             }
             onRetry={elsewhere ? undefined : reload}
-          />
+          >
+            {elsewhere || data.mainError instanceof EditKeyError ? <OpenEditLink /> : null}
+          </ErrorState>
         ) : null}
       </View>
       <View style={styles.section}>
@@ -132,7 +139,19 @@ function HomeBody() {
 
 const open = (id: string) => router.push({ pathname: '/l/[id]', params: { id } });
 
-function OwnedRow({ owned, onRetry }: { owned: Owned; onRetry: () => void }) {
+function OpenEditLink() {
+  return <Button label="Open an edit link" onPress={() => router.push('/settings')} />;
+}
+
+function OwnedRow({
+  owned,
+  onRetry,
+  title,
+}: {
+  owned: Owned;
+  onRetry: () => void;
+  title?: string;
+}) {
   const { data, error, id } = owned;
   if (!data) {
     const gone = isGone(error);
@@ -151,6 +170,7 @@ function OwnedRow({ owned, onRetry }: { owned: Owned; onRetry: () => void }) {
             }}
           />
         ) : null}
+        {error instanceof EditKeyError ? <OpenEditLink /> : null}
       </ErrorState>
     );
   }
@@ -163,9 +183,9 @@ function OwnedRow({ owned, onRetry }: { owned: Owned; onRetry: () => void }) {
   return (
     <Row
       theme={list.theme}
-      title={list.title}
+      title={title ?? list.title}
       meta={meta.filter(Boolean).join(' · ')}
-      label={`Open ${list.title}`}
+      label={`Open ${title ?? list.title}`}
       onPress={() => open(id)}
     />
   );

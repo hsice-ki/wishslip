@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getRandomBytes } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
@@ -12,22 +13,52 @@ export type Backend = {
 
 export type SavedList = { id: string; title: string };
 
+/** Thrown instead of answering "no edit key", which would show an owner the viewer view. */
+export class EditKeyError extends Error {
+  constructor() {
+    super('Could not read your edit key on this device. Open your edit link to restore it.');
+    this.name = 'EditKeyError';
+  }
+}
+
 const PREFIX = 'wishslip.';
 
-const deviceBackend: Backend =
+const webBackend: Backend = {
+  // Blocked browser storage holds nothing, so a failed read means there is no value.
+  get: async (key) => {
+    try {
+      return localStorage.getItem(PREFIX + key);
+    } catch {
+      return null;
+    }
+  },
+  set: async (key, value) => {
+    if (value === null) localStorage.removeItem(PREFIX + key);
+    else localStorage.setItem(PREFIX + key, value);
+  },
+};
+
+/** Secrets: owner key, edit tokens, claim tokens. One key each. */
+const secretBackend: Backend =
   Platform.OS === 'web'
-    ? {
-        get: async (key) => localStorage.getItem(PREFIX + key),
-        set: async (key, value) => {
-          if (value === null) localStorage.removeItem(PREFIX + key);
-          else localStorage.setItem(PREFIX + key, value);
-        },
-      }
+    ? webBackend
     : {
         get: (key) => SecureStore.getItemAsync(PREFIX + key),
         set: async (key, value) => {
           if (value === null) await SecureStore.deleteItemAsync(PREFIX + key);
           else await SecureStore.setItemAsync(PREFIX + key, value);
+        },
+      };
+
+/** Everything else, including indexes that grow without limit. */
+const plainBackend: Backend =
+  Platform.OS === 'web'
+    ? webBackend
+    : {
+        get: (key) => AsyncStorage.getItem(PREFIX + key),
+        set: async (key, value) => {
+          if (value === null) await AsyncStorage.removeItem(PREFIX + key);
+          else await AsyncStorage.setItem(PREFIX + key, value);
         },
       };
 
@@ -38,21 +69,22 @@ function base64url(bytes: Uint8Array): string {
     .replace(/=+$/, '');
 }
 
-export function createStorage(backend: Backend, randomBytes: (n: number) => Uint8Array) {
+export function createStorage(
+  secrets: Backend,
+  plain: Backend,
+  randomBytes: (n: number) => Uint8Array,
+) {
   // Holds values the device refused to persist, so the current session keeps working.
   const unsaved = new Map<string, string | null>();
 
-  async function read(key: string): Promise<string | null> {
-    if (unsaved.has(key)) return unsaved.get(key)!;
-    try {
-      return await backend.get(key);
-    } catch {
-      return null;
-    }
+  async function load(backend: Backend, key: string): Promise<string | null> {
+    return unsaved.has(key) ? unsaved.get(key)! : backend.get(key);
   }
 
+  const loadOrNull = (backend: Backend, key: string) => load(backend, key).catch(() => null);
+
   /** Resolves false when the value only lives in memory. */
-  async function write(key: string, value: string | null): Promise<boolean> {
+  async function write(backend: Backend, key: string, value: string | null): Promise<boolean> {
     try {
       await backend.set(key, value);
       unsaved.delete(key);
@@ -63,21 +95,30 @@ export function createStorage(backend: Backend, randomBytes: (n: number) => Uint
     }
   }
 
-  async function readArray<T>(key: string): Promise<T[]> {
+  function parseArray<T>(text: string | null): T[] {
     try {
-      const parsed = JSON.parse((await read(key)) ?? '[]');
+      const parsed = JSON.parse(text ?? '[]');
       return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
   }
 
+  const readArray = async <T>(key: string) => parseArray<T>(await loadOrNull(plain, key));
+
   // Serialises read-modify-write on the indexes so parallel saves do not drop entries.
   let queue: Promise<unknown> = Promise.resolve();
   function update<T>(key: string, change: (current: T[]) => T[]): Promise<boolean> {
-    const next = queue.then(async () =>
-      write(key, JSON.stringify(change(await readArray<T>(key)))),
-    );
+    const next = queue.then(async () => {
+      let current: T[];
+      try {
+        current = parseArray<T>(await load(plain, key));
+      } catch {
+        // Writing now would replace an index we could not see.
+        return false;
+      }
+      return write(plain, key, JSON.stringify(change(current)));
+    });
     queue = next.catch(() => undefined);
     return next;
   }
@@ -85,10 +126,10 @@ export function createStorage(backend: Backend, randomBytes: (n: number) => Uint
   let ownerKeyPromise: Promise<string> | null = null;
   async function loadOwnerKey(): Promise<string> {
     // A failed read must throw: replacing an existing key would orphan the owner's lists.
-    const existing = unsaved.get('ownerKey') ?? (await backend.get('ownerKey'));
+    const existing = await load(secrets, 'ownerKey');
     if (existing) return existing;
     const key = base64url(randomBytes(32));
-    await write('ownerKey', key);
+    await write(secrets, 'ownerKey', key);
     return key;
   }
 
@@ -101,27 +142,38 @@ export function createStorage(backend: Backend, randomBytes: (n: number) => Uint
       return ownerKeyPromise;
     },
 
-    // shortcut: each index is one value; SecureStore may refuse over ~2KB (about 80 lists), chunk then.
     ownedListIds: () => readArray<string>('owned'),
-    editToken: (listId: string) => read(`edit.${listId}`),
+    /** Null means this device never had edit rights. Throws EditKeyError when it cannot tell. */
+    async editToken(listId: string): Promise<string | null> {
+      let token: string | null;
+      try {
+        token = await load(secrets, `edit.${listId}`);
+      } catch {
+        throw new EditKeyError();
+      }
+      // A listed list without its key means the key was lost, for example in a device restore.
+      if (!token && (await readArray<string>('owned')).includes(listId)) throw new EditKeyError();
+      return token;
+    },
     async saveEditToken(listId: string, token: string): Promise<boolean> {
-      const saved = await write(`edit.${listId}`, token);
+      const saved = await write(secrets, `edit.${listId}`, token);
       const indexed = await update<string>('owned', (ids) =>
         ids.includes(listId) ? ids : [...ids, listId],
       );
       return saved && indexed;
     },
-    mainListId: () => read('main'),
-    setMainListId: (listId: string) => write('main', listId),
+    mainListId: () => loadOrNull(plain, 'main'),
+    setMainListId: (listId: string) => write(plain, 'main', listId),
     async forgetList(listId: string): Promise<void> {
-      await write(`edit.${listId}`, null);
+      // The index goes first, so a half-finished forget never looks like a lost key.
       await update<string>('owned', (ids) => ids.filter((id) => id !== listId));
-      if ((await read('main')) === listId) await write('main', null);
+      await write(secrets, `edit.${listId}`, null);
+      if ((await loadOrNull(plain, 'main')) === listId) await write(plain, 'main', null);
     },
 
-    claimToken: (itemId: string) => read(`claim.${itemId}`),
-    saveClaimToken: (itemId: string, token: string) => write(`claim.${itemId}`, token),
-    removeClaimToken: (itemId: string) => write(`claim.${itemId}`, null),
+    claimToken: (itemId: string) => loadOrNull(secrets, `claim.${itemId}`),
+    saveClaimToken: (itemId: string, token: string) => write(secrets, `claim.${itemId}`, token),
+    removeClaimToken: (itemId: string) => write(secrets, `claim.${itemId}`, null),
 
     friends: () => readArray<SavedList>('friends'),
     saveFriend: (entry: SavedList) =>
@@ -133,8 +185,8 @@ export function createStorage(backend: Backend, randomBytes: (n: number) => Uint
     removeFriend: (listId: string) =>
       update<SavedList>('friends', (all) => all.filter((f) => f.id !== listId)),
 
-    firstName: async () => (await read('firstName')) ?? '',
-    setFirstName: (name: string) => write('firstName', name.trim().slice(0, 40) || null),
+    firstName: async () => (await loadOrNull(plain, 'firstName')) ?? '',
+    setFirstName: (name: string) => write(plain, 'firstName', name.trim().slice(0, 40) || null),
 
     extraThemes: () => readArray<Theme>('themes'),
     setThemeEnabled: (theme: Theme, enabled: boolean) =>
@@ -145,4 +197,4 @@ export function createStorage(backend: Backend, randomBytes: (n: number) => Uint
   };
 }
 
-export const storage = createStorage(deviceBackend, getRandomBytes);
+export const storage = createStorage(secretBackend, plainBackend, getRandomBytes);

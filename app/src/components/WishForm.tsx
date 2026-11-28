@@ -26,6 +26,7 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
   const [filling, setFilling] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   // The link the current details came from, so each link is looked up once.
   const filled = useRef(initial?.id ? (initial.url ?? '') : '');
   const latest = useRef('');
@@ -81,12 +82,12 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
     const link = url.trim() ? toHttpUrl(url) : null;
     const image = imageUrl.trim() ? toHttpUrl(imageUrl) : null;
     const icon = siteIcon.trim() ? toHttpUrl(siteIcon) : null;
-    if (url.trim() && !link) return setMessage('The link must start with http or https.');
-    if (imageUrl.trim() && !image) return setMessage('The picture link must be a web address.');
-    if (siteIcon.trim() && !icon) return setMessage('The site icon link must be a web address.');
-    if (!title.trim()) return setMessage('Give the wish a title.');
+    if (url.trim() && !link) return setSaveError('The link must start with http or https.');
+    if (imageUrl.trim() && !image) return setSaveError('The picture link must be a web address.');
+    if (siteIcon.trim() && !icon) return setSaveError('The site icon link must be a web address.');
+    if (!title.trim()) return setSaveError('Give the wish a title.');
     setSaving(true);
-    setMessage(null);
+    setSaveError(null);
     try {
       await onSubmit({
         url: link,
@@ -99,7 +100,13 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
         starred,
       });
     } catch (error) {
-      setMessage(`The wish was not saved. ${errorMessage(error)}`);
+      const full =
+        error instanceof ApiError && error.code === 'conflict' && /full/i.test(error.message);
+      setSaveError(
+        full
+          ? 'This list is full. Delete a wish before adding another.'
+          : `The wish was not saved. ${errorMessage(error)}`,
+      );
     } finally {
       setSaving(false);
     }
@@ -170,6 +177,7 @@ export function WishForm({ initial, submitLabel, onSubmit }: Props) {
         ]}
       />
       <View style={styles.section}>
+        <Notice text={saveError} />
         <Button kind="primary" label={submitLabel} busy={saving} disabled={filling} onPress={submit} />
         {filling ? <T variant="small" muted>Reading the shop page…</T> : null}
       </View>

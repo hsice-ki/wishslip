@@ -1,4 +1,5 @@
-import type { Item, List, Role } from './types';
+import type { ListPatch } from './api';
+import type { Item, List, Occasion, Role, Theme } from './types';
 
 /** Starred wishes first, then position. */
 export function sortWishes(items: Item[]): Item[] {
@@ -29,9 +30,23 @@ export function visibleItems(list: List, items: Item[], role: Role): Item[] {
   return sorted.map((wish) => ({ ...wish, claim: null }));
 }
 
-/** The oldest date the server accepts: yesterday in UTC, which is still today somewhere. */
-export const earliestDate = (now = new Date()) =>
-  new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+/** A new list may be for today, as the owner's calendar has it. */
+export function localToday(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+const isoDay = (date: Date) => date.toISOString().slice(0, 10);
+
+/** A changed date must be at least tomorrow in UTC. */
+export const tomorrowUtc = (now = new Date()) => isoDay(new Date(now.getTime() + 86_400_000));
+
+/** Dates may be at most 5 years ahead. */
+export function latestDate(now = new Date()): string {
+  const date = new Date(now);
+  date.setUTCFullYear(date.getUTCFullYear() + 5);
+  return isoDay(date);
+}
 
 export function expiresSoon(list: List, now = new Date()): boolean {
   if (!list.expiresAt) return false;
@@ -50,6 +65,11 @@ export function formatDate(iso: string): string {
 }
 
 export const wishCount = (n: number) => `${n} ${n === 1 ? 'wish' : 'wishes'}`;
+
+export function moveMessage(moved: number, skipped = 0): string {
+  const done = `Moved ${wishCount(moved)}.`;
+  return skipped > 0 ? `${done} ${skipped} did not fit because your wishlist is full.` : done;
+}
 
 export function isRealDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -75,6 +95,33 @@ export function toHttpUrl(value: string): string | null {
 export function findUrl(text: string): string | null {
   const match = text.match(/https?:\/\/[^\s<>"']+/i);
   return match ? toHttpUrl(match[0].replace(/[).,!?]+$/, '')) : toHttpUrl(text);
+}
+
+/** A second main wishlist came from another device's edit link, so say which is which. */
+export function homeTitle(list: List, mainId: string | null, mainCount: number): string {
+  const other = list.kind === 'main' && mainCount > 1 && list.id !== mainId;
+  return other ? `${list.title} (from another device)` : list.title;
+}
+
+type ListForm = { title: string; theme: Theme; occasion: Occasion; eventDate: string | null };
+
+/** Only what the owner changed and may change: main lists have no occasion, ended lists no date. */
+export function listChanges(list: List, form: ListForm): ListPatch {
+  const changes: ListPatch = {};
+  if (form.title !== list.title) changes.title = form.title;
+  if (form.theme !== list.theme) changes.theme = form.theme;
+  if (list.kind === 'main') return changes;
+  if (form.occasion !== (list.occasion ?? 'other')) changes.occasion = form.occasion;
+  if (!list.ended && form.eventDate !== list.eventDate) changes.eventDate = form.eventDate;
+  return changes;
+}
+
+/** Reads a pasted "https://host/e/<id>#<token>" edit link, or the app scheme form. */
+export function parseEditLink(text: string): { id: string; token: string } | null {
+  const trimmed = text.trim();
+  const id = trimmed.match(/\/e\/([A-Za-z0-9_-]+)\/?#[^#\s]+$/)?.[1];
+  const token = tokenFromUrl(trimmed);
+  return id && token ? { id, token } : null;
 }
 
 /** Reads the secret from "/e/<id>#<token>". */

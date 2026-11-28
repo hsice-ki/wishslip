@@ -15,6 +15,8 @@ type Props = {
   reload: () => void;
 };
 
+const PASSED = 'This occasion has passed, so wishes can no longer be claimed';
+
 export function ViewerView({ data, setData, reload }: Props) {
   const { list } = data;
   const items = visibleItems(list, data.items, 'viewer');
@@ -84,7 +86,12 @@ export function ViewerView({ data, setData, reload }: Props) {
       );
     } catch (error) {
       if (error instanceof ApiError && error.code === 'conflict') {
-        setMessage('Someone else just took this wish.');
+        // 409 means taken or ended, so ask which. An ended list shows its own notice.
+        const ended = await api.getList(list.id).then(
+          (d) => d.list.ended,
+          () => false,
+        );
+        setMessage(ended ? null : 'Someone else just took this wish.');
         reload();
       } else setMessage(`The wish was not marked. ${errorMessage(error)}`);
     } finally {
@@ -124,6 +131,7 @@ export function ViewerView({ data, setData, reload }: Props) {
         action={<Button label={saved ? 'Remove from saved' : 'Save list'} onPress={toggleSaved} />}
       />
       <Notice text={message} />
+      {list.ended ? <T>{PASSED}</T> : null}
       {items.length === 0 ? (
         <Empty text="No wishes yet. Save this list and check back later." />
       ) : (
@@ -131,7 +139,7 @@ export function ViewerView({ data, setData, reload }: Props) {
           items={items}
           render={(wish) => (
             <WishCard wish={wish}>
-              {!wish.claim ? (
+              {!wish.claim && !list.ended ? (
                 <Button
                   kind="primary"
                   label="I'm getting this"
@@ -155,7 +163,7 @@ export function ViewerView({ data, setData, reload }: Props) {
       )}
       <TextLink label="Make your own wishlist" onPress={() => router.push('/')} />
 
-      {claiming ? (
+      {claiming && !list.ended ? (
         <Sheet title={claiming.title} onClose={() => setClaiming(null)}>
           <T>Others will see this wish as taken. {secrecy}</T>
           <Field

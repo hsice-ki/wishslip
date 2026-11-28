@@ -7,10 +7,10 @@
     "scheme": "wishslip",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "bundleIdentifier": "com.example.wishslip"
+      "bundleIdentifier": "app.wishslip"
     },
     "android": {
-      "package": "com.example.wishslip",
+      "package": "app.wishslip",
       "predictiveBackGestureEnabled": false
     },
     "web": {

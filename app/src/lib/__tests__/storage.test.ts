@@ -1,4 +1,4 @@
-import { createStorage } from '@/lib/storage';
+import { createStorage, EditKeyError } from '@/lib/storage';
 import type { Backend } from '@/lib/storage';
 
 function memory() {
@@ -13,60 +13,108 @@ function memory() {
   return { values, backend };
 }
 
+const failing = async (): Promise<never> => {
+  throw new Error('locked');
+};
+
 const random = (n: number) => new Uint8Array(n).map((_, i) => i * 7 + 250);
+
+function device() {
+  const secrets = memory();
+  const plain = memory();
+  return { secrets, plain, storage: createStorage(secrets.backend, plain.backend, random) };
+}
 
 describe('storage', () => {
   it('generates the owner key once, as 32 bytes base64url', async () => {
-    const { backend } = memory();
+    const { secrets, plain } = device();
     const randomBytes = jest.fn(random);
-    const storage = createStorage(backend, randomBytes);
+    const storage = createStorage(secrets.backend, plain.backend, randomBytes);
     const [a, b] = await Promise.all([storage.ownerKey(), storage.ownerKey()]);
     expect(a).toBe(b);
     expect(a).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(await createStorage(backend, randomBytes).ownerKey()).toBe(a);
+    expect(await createStorage(secrets.backend, plain.backend, randomBytes).ownerKey()).toBe(a);
     expect(randomBytes).toHaveBeenCalledTimes(1);
   });
 
   it('never replaces the owner key when reading it fails', async () => {
-    const { values, backend } = memory();
-    values.set('ownerKey', 'existing');
-    let broken = true;
-    const storage = createStorage(
-      {
-        ...backend,
-        get: async (key) => {
-          if (broken) throw new Error('locked');
-          return backend.get(key);
-        },
-      },
-      random,
-    );
+    const { secrets, plain } = device();
+    secrets.values.set('ownerKey', 'existing');
+    const get = jest.fn(secrets.backend.get).mockImplementationOnce(failing);
+    const storage = createStorage({ ...secrets.backend, get }, plain.backend, random);
     await expect(storage.ownerKey()).rejects.toThrow('locked');
-    expect(values.get('ownerKey')).toBe('existing');
-    broken = false;
+    expect(secrets.values.get('ownerKey')).toBe('existing');
     expect(await storage.ownerKey()).toBe('existing');
   });
 
-  it('keeps every edit token when saved in parallel, and forgets one list', async () => {
-    const storage = createStorage(memory().backend, random);
+  it('keeps one secret per key and everything else in plain storage', async () => {
+    const { secrets, plain, storage } = device();
+    await storage.ownerKey();
+    await storage.saveEditToken('a', 'ta');
+    await storage.setMainListId('a');
+    await storage.saveClaimToken('w', 'cw');
+    await storage.saveFriend({ id: 'f', title: 'F' });
+    await storage.setFirstName('Sam');
+    await storage.setThemeEnabled('eid', true);
+    expect([...secrets.values.keys()].sort()).toEqual(['claim.w', 'edit.a', 'ownerKey']);
+    expect([...plain.values.keys()].sort()).toEqual([
+      'firstName',
+      'friends',
+      'main',
+      'owned',
+      'themes',
+    ]);
+  });
+
+  it('holds far more than 80 lists without a large secret value', async () => {
+    const { secrets, storage } = device();
+    const ids = Array.from({ length: 200 }, (_, i) => `list-${i}`.padEnd(22, 'x'));
+    await Promise.all(ids.map((id) => storage.saveEditToken(id, 't'.repeat(43))));
+    expect(await storage.ownedListIds()).toEqual(ids);
+    expect(Math.max(...[...secrets.values.values()].map((v) => v.length))).toBe(43);
+  });
+
+  it('forgets one list', async () => {
+    const { storage } = device();
     await Promise.all([storage.saveEditToken('a', 'ta'), storage.saveEditToken('b', 'tb')]);
     await storage.setMainListId('a');
-    expect(await storage.ownedListIds()).toEqual(['a', 'b']);
-    expect(await storage.editToken('b')).toBe('tb');
     await storage.forgetList('a');
     expect(await storage.ownedListIds()).toEqual(['b']);
     expect(await storage.editToken('a')).toBeNull();
+    expect(await storage.editToken('b')).toBe('tb');
     expect(await storage.mainListId()).toBeNull();
   });
 
+  it('throws instead of answering "viewer" when the secret store cannot be read', async () => {
+    const { secrets, plain } = device();
+    const storage = createStorage({ ...secrets.backend, get: failing }, plain.backend, random);
+    await expect(storage.editToken('any')).rejects.toBeInstanceOf(EditKeyError);
+    await expect(storage.editToken('any')).rejects.toThrow(
+      'Could not read your edit key on this device. Open your edit link to restore it.',
+    );
+    expect(await storage.claimToken('w')).toBeNull();
+  });
+
+  it('throws when a listed list has lost its key, and recovers on a new save', async () => {
+    const { secrets, storage } = device();
+    await storage.saveEditToken('a', 'ta');
+    secrets.values.delete('edit.a');
+    await expect(storage.editToken('a')).rejects.toBeInstanceOf(EditKeyError);
+    await storage.saveEditToken('a', 'again');
+    expect(await storage.editToken('a')).toBe('again');
+  });
+
+  it('does not overwrite an index it could not read', async () => {
+    const { secrets, plain } = device();
+    plain.values.set('owned', '["kept"]');
+    const storage = createStorage(secrets.backend, { ...plain.backend, get: failing }, random);
+    expect(await storage.saveEditToken('new', 't')).toBe(false);
+    expect(plain.values.get('owned')).toBe('["kept"]');
+  });
+
   it('holds values in memory and reports false when the device refuses to write', async () => {
-    const refusing: Backend = {
-      get: async () => null,
-      set: async () => {
-        throw new Error('quota');
-      },
-    };
-    const storage = createStorage(refusing, random);
+    const refusing: Backend = { get: async () => null, set: failing };
+    const storage = createStorage(refusing, refusing, random);
     expect(await storage.saveEditToken('a', 'ta')).toBe(false);
     expect(await storage.editToken('a')).toBe('ta');
     expect(await storage.ownedListIds()).toEqual(['a']);
@@ -74,8 +122,7 @@ describe('storage', () => {
   });
 
   it('stores claim tokens, friends, first name and extra themes', async () => {
-    const { values, backend } = memory();
-    const storage = createStorage(backend, random);
+    const { plain, storage } = device();
     await storage.saveClaimToken('w1', 'c1');
     expect(await storage.claimToken('w1')).toBe('c1');
     await storage.removeClaimToken('w1');
@@ -95,7 +142,7 @@ describe('storage', () => {
     await storage.setThemeEnabled('eid', false);
     expect(await storage.extraThemes()).toEqual([]);
 
-    values.set('friends', 'not json');
+    plain.values.set('friends', 'not json');
     expect(await storage.friends()).toEqual([]);
   });
 });

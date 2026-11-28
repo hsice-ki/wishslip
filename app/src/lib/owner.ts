@@ -1,4 +1,4 @@
-import { api, ApiError } from './api';
+import { api, ApiError, errorMessage } from './api';
 import type { NewList } from './api';
 import { storage } from './storage';
 import type { List } from './types';
@@ -38,6 +38,32 @@ export function ensureMainList(): Promise<void> {
     pending = null;
   });
   return pending;
+}
+
+/**
+ * Gains edit rights from an edit link. The token is checked first, so a bad link cannot
+ * overwrite a working one. `saved` is false when the device refused to store it.
+ */
+export async function importEditLink(listId: string, token: string): Promise<{ saved: boolean }> {
+  const { list, role } = await api.getList(listId, token);
+  if (role !== 'owner') throw new ApiError('unauthorized', 401, 'Edit token rejected');
+  const saved = await storage.saveEditToken(listId, token);
+  await storage.removeFriend(listId);
+  if (list.kind === 'main') {
+    // A working main wishlist keeps its place. A second one is only labelled, never merged.
+    const mainId = await storage.mainListId();
+    const working = mainId ? await storage.editToken(mainId).catch(() => null) : null;
+    if (!working) await storage.setMainListId(listId);
+  }
+  return { saved };
+}
+
+export function importMessage(error: unknown): string {
+  const refused =
+    error instanceof ApiError && (error.code === 'unauthorized' || error.code === 'forbidden');
+  return refused
+    ? 'The secret part does not match this list. Copy the whole edit link and open it again.'
+    : errorMessage(error);
 }
 
 export const MAIN_ELSEWHERE = 'Open your edit link to get your wishlist back';

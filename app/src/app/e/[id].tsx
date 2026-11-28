@@ -4,8 +4,7 @@ import { useState } from 'react';
 import { Platform } from 'react-native';
 
 import { Button, ErrorState, goBack, Loading, Screen } from '@/components/ui';
-import { api, ApiError, errorMessage } from '@/lib/api';
-import { storage } from '@/lib/storage';
+import { importEditLink, importMessage } from '@/lib/owner';
 import { useLoad } from '@/lib/useLoad';
 import { tokenFromUrl } from '@/lib/wishes';
 
@@ -24,15 +23,7 @@ function Importer({ id, token }: { id: string; token: string | null }) {
   const open = () => router.replace({ pathname: '/l/[id]', params: { id } });
   const { error, loading, reload } = useLoad(async () => {
     if (!token) return null;
-    // Checked before saving, so a bad link cannot overwrite a working one.
-    const { list, role } = await api.getList(id, token);
-    if (role !== 'owner') throw new ApiError('unauthorized', 401, 'Edit token rejected');
-    const saved = await storage.saveEditToken(id, token);
-    await storage.removeFriend(id);
-    const mainId = await storage.mainListId();
-    if (list.kind === 'main' && !(mainId && (await storage.editToken(mainId)))) {
-      await storage.setMainListId(id);
-    }
+    const { saved } = await importEditLink(id, token);
     if (saved) open();
     else setUnsaved(true);
     return null;
@@ -57,11 +48,7 @@ function Importer({ id, token }: { id: string; token: string | null }) {
       ) : error && !loading ? (
         <ErrorState
           title="The edit link did not open"
-          message={
-            error instanceof ApiError && (error.code === 'unauthorized' || error.code === 'forbidden')
-              ? 'The secret part does not match this list. Copy the whole edit link and open it again.'
-              : errorMessage(error)
-          }
+          message={importMessage(error)}
           onRetry={reload}
         />
       ) : (

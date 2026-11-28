@@ -19,18 +19,22 @@ import {
 } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { copy, editLink } from '@/lib/links';
-import { storage } from '@/lib/storage';
+import { importEditLink, importMessage } from '@/lib/owner';
+import { EditKeyError, storage } from '@/lib/storage';
 import { extraThemeOptions, themeNames } from '@/lib/theme';
 import type { Theme } from '@/lib/types';
 import { useLoad } from '@/lib/useLoad';
+import { parseEditLink } from '@/lib/wishes';
 
 export default function Settings() {
+  const [imported, setImported] = useState(0);
   return (
     <Screen documentTitle="Settings · Wishslip">
       <T variant="title">Settings</T>
       <Name />
       <Themes />
-      <EditLinks />
+      <OpenEditLink onOpened={() => setImported((n) => n + 1)} />
+      <EditLinks key={imported} />
       <View>
         <TextLink label="Privacy Policy" onPress={() => router.push('/legal/privacy')} />
         <TextLink label="Terms of Service" onPress={() => router.push('/legal/terms')} />
@@ -132,6 +136,57 @@ function Themes() {
   );
 }
 
+/** Works without universal links: copy the link anywhere, paste it here. */
+function OpenEditLink({ onOpened }: { onOpened: () => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function open() {
+    if (busy) return;
+    const link = parseEditLink(text);
+    if (!link) {
+      return setMessage('Paste the whole edit link. It contains /e/ and a secret part after #.');
+    }
+    setBusy(true);
+    setMessage(null);
+    try {
+      const { saved } = await importEditLink(link.id, link.token);
+      setText('');
+      onOpened();
+      if (!saved) {
+        return setMessage(
+          'This device would not save the link. You can edit the list until you close Wishslip.',
+        );
+      }
+      router.push({ pathname: '/l/[id]', params: { id: link.id, message: 'Edit link opened' } });
+    } catch (error) {
+      setMessage(`The edit link did not open. ${importMessage(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={styles.section}>
+      <T variant="heading">Open an edit link</T>
+      <Field
+        label="Edit link"
+        hint="Paste a link from another device to edit that list here."
+        value={text}
+        onChangeText={setText}
+        onSubmitEditing={open}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        inputMode="url"
+      />
+      <Button label="Open edit link" busy={busy} disabled={!text.trim()} onPress={open} />
+      <Notice text={message} />
+    </View>
+  );
+}
+
 function EditLinks() {
   const { colors } = useTheme();
   const [message, setMessage] = useState<string | null>(null);
@@ -139,13 +194,11 @@ function EditLinks() {
     const ids = await storage.ownedListIds();
     return Promise.all(
       ids.map(async (id) => {
-        const token = (await storage.editToken(id)) ?? '';
+        const token = await storage.editToken(id).catch(() => null);
+        // Without a token this reads as a viewer, which is enough for the name.
         const title = await api.getList(id, token).then(
           (d) => d.list.title,
-          (e) => {
-            console.warn(errorMessage(e));
-            return null;
-          },
+          () => null,
         );
         return { id, token, title };
       }),
@@ -181,11 +234,17 @@ function EditLinks() {
           {data.map(({ id, token, title }) => (
             <View key={id} style={[styles.row, { backgroundColor: colors.card }]}>
               <T style={styles.grow}>{title ?? `List ${id.slice(0, 6)}`}</T>
-              <Button
-                label="Copy edit link"
-                accessibilityLabel={`Copy edit link for ${title ?? id}`}
-                onPress={() => copyLink(editLink(id, token))}
-              />
+              {token ? (
+                <Button
+                  label="Copy edit link"
+                  accessibilityLabel={`Copy edit link for ${title ?? id}`}
+                  onPress={() => copyLink(editLink(id, token))}
+                />
+              ) : (
+                <T variant="small" muted style={styles.grow}>
+                  {new EditKeyError().message}
+                </T>
+              )}
             </View>
           ))}
           {missing ? (
