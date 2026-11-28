@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native';
 
 import { useTheme } from './theming';
 import { Field, Label, T } from './ui';
+import { formatDate } from '@/lib/wishes';
 
 type Props = {
   value: string;
@@ -33,9 +34,6 @@ export function DateField({ value, onChange, min, max }: Props) {
     );
   }
   const hintId = `${id}hint`;
-  // The browser input shows its own date format, so the hint gives only the range, in words.
-  const long = new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeZone: 'UTC' });
-  const words = (iso: string) => long.format(new Date(`${iso}T00:00:00Z`));
   type Input = { value: string; validity: { badInput: boolean } };
   const report = (input: Input) =>
     onChange(input.validity.badInput ? INCOMPLETE_DATE : input.value);
@@ -62,8 +60,9 @@ export function DateField({ value, onChange, min, max }: Props) {
           font: '16px HankenGrotesk_400Regular, sans-serif',
         },
       })}
+      {/* The browser input shows its own date format, so the hint gives only the range. */}
       <T variant="small" muted id={hintId}>
-        Pick a date from {words(min)} to {words(max)}.
+        Pick a date from {formatDate(min)} to {formatDate(max)}.
       </T>
     </View>
   );

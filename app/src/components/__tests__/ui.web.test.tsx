@@ -101,17 +101,8 @@ test('a field has a real label and its hint describes the input', () => {
   expect(hint?.textContent).toBe('Paste a link.');
 });
 
-test('the date range is worded for the device locale and describes the input', () => {
-  const Real = Intl.DateTimeFormat;
-  // Pins the device locale, so the expected words do not depend on the machine.
-  const format = jest
-    .spyOn(Intl, 'DateTimeFormat')
-    .mockImplementation(function (locale, options) {
-      return new Real(locale ?? 'en-US', options);
-    });
+test('the date field words its range in English and describes the input with it', () => {
   render(<DateField value="" onChange={() => {}} min="2026-11-29" max="2031-11-28" />);
-  expect(format).toHaveBeenCalledWith(undefined, expect.anything());
-  format.mockRestore();
   const input = one<HTMLInputElement>('input[type="date"]');
   expect(input.labels?.[0].textContent).toBe('Date (optional)');
   const hint = document.getElementById(input.getAttribute('aria-describedby')!);
