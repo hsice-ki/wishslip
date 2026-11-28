@@ -6,8 +6,7 @@ import type { Theme } from '@/lib/types';
 
 /** One small header mark per theme, drawn with views so it needs no image or icon font. */
 export function ThemeMark({ theme }: { theme: Theme }) {
-  const { colors } = useTheme();
-  const fill = colors.accent;
+  const fill = useTheme(theme).colors.accent;
   const box = (style: ViewStyle, key?: number) => (
     <View key={key} style={[{ position: 'absolute', backgroundColor: fill }, style]} />
   );
