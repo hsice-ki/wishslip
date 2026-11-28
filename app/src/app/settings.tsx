@@ -195,7 +195,7 @@ function EditLinks({ say }: { say: Say }) {
 
   async function copyLink(link: string) {
     if (await copy(link)) say('Edit link copied');
-    else say(`Copy this edit link and keep it private: ${link}`, true);
+    else say(`Copy and keep private: ${link}`, true);
   }
 
   const missing = data?.some((entry) => entry.title === null);

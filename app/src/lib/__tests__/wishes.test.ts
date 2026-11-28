@@ -124,7 +124,7 @@ describe('dates and links', () => {
     expect(moveMessage(1)).toBe('Moved 1 wish.');
     expect(moveMessage(3, 0)).toBe('Moved 3 wishes.');
     expect(moveMessage(2, 4)).toBe(
-      'Moved 2 wishes. 4 did not fit because your wishlist is full.',
+      'Moved 2. 4 did not fit: wishlist full.',
     );
   });
 

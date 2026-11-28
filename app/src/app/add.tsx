@@ -12,10 +12,11 @@ import {
   useToast,
 } from '@/components/ui';
 import { WishForm } from '@/components/WishForm';
-import { api, errorMessage } from '@/lib/api';
+import { api, briefReason, errorMessage } from '@/lib/api';
 import { flash } from '@/lib/flash';
 import type { Note } from '@/lib/flash';
 import { loadAddChoices } from '@/lib/home';
+import { UNSAVED } from '@/lib/owner';
 import { queued } from '@/lib/queue';
 import { storage } from '@/lib/storage';
 import type { ItemInput } from '@/lib/types';
@@ -38,9 +39,9 @@ function Add({ url, title }: { url: string; title: string }) {
   // What this device or the load got wrong, until dismissed.
   const warning = useMemo<Note | null>(() => {
     const text = data?.unsaved
-      ? 'This device would not save your edit rights. Open your wishlist and copy the edit link now.'
+      ? UNSAVED
       : data?.problem
-        ? `Some lists did not load. ${errorMessage(data.problem)}`
+        ? `Lists not loaded. ${briefReason(data.problem)}`
         : null;
     return text ? { text, keep: true } : null;
   }, [data]);

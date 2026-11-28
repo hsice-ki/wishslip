@@ -17,7 +17,14 @@ import {
   T,
   useToast,
 } from '@/components/ui';
-import { ApiError, DATE_INCOMPLETE, DATE_PAST, DATE_TOO_LATE, errorMessage } from '@/lib/api';
+import {
+  ApiError,
+  briefReason,
+  DATE_INCOMPLETE,
+  DATE_PAST,
+  DATE_TOO_LATE,
+  errorMessage,
+} from '@/lib/api';
 import { flash } from '@/lib/flash';
 import type { Say } from '@/lib/flash';
 import { createList, MAIN_ELSEWHERE } from '@/lib/owner';
@@ -115,7 +122,7 @@ function Form({
       say(
         error instanceof ApiError && error.code === 'conflict' && kind === 'main'
           ? `${MAIN_ELSEWHERE}.`
-          : `The list was not created. ${errorMessage(error)}`,
+          : `List not created. ${briefReason(error)}`,
         true,
       );
     }

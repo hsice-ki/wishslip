@@ -84,7 +84,7 @@ export const wishCount = (n: number) => `${n} ${n === 1 ? 'wish' : 'wishes'}`;
 
 export function moveMessage(moved: number, skipped = 0): string {
   const done = `Moved ${wishCount(moved)}.`;
-  return skipped > 0 ? `${done} ${skipped} did not fit because your wishlist is full.` : done;
+  return skipped > 0 ? `Moved ${moved}. ${skipped} did not fit: wishlist full.` : done;
 }
 
 export function isRealDate(value: string): boolean {

@@ -606,7 +606,7 @@ export function Toast({
   // A sheet shows only what happens while it is open. Earlier messages wait on the screen.
   const [earlier] = useState(() => (layer === 'sheet' ? latest : null));
   const note = layer === 'covered' || latest === earlier ? null : latest;
-  // The room above a sheet is short: two lines on screen, the whole text to screen readers.
+  // The room above a sheet holds two lines beside one button, so an action waits for the screen.
   const short = layer === 'sheet';
   // Held per note, so a pointer left resting on the spot does not hold the next one.
   const [hovered, setHovered] = useState<Note | null>(null);
@@ -670,11 +670,11 @@ export function Toast({
         accessibilityLiveRegion="polite"
         style={note ? [styles.toastText, short && styles.toastTextShort] : null}
       >
-        {note ? <T numberOfLines={short ? 2 : undefined}>{note.text}</T> : null}
+        {note ? <T>{note.text}</T> : null}
       </View>
       {note ? (
         <View style={styles.toastActions}>
-          {children}
+          {short ? null : children}
           <Button kind="quiet" label="Dismiss" onPress={() => dismiss.current()} />
         </View>
       ) : null}
@@ -847,11 +847,12 @@ export const styles = StyleSheet.create({
     pointerEvents: 'box-none',
   },
   toast: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
-  toastShort: { flexWrap: 'nowrap', paddingVertical: 4 },
+  // The button's own padding spaces it, which leaves the text 16px more.
+  toastShort: { flexWrap: 'nowrap', paddingVertical: 4, paddingRight: 4, gap: 0 },
   toastText: { flexGrow: 1, flexShrink: 1, flexBasis: 200 },
   toastTextShort: { flexBasis: 0 },
   grows: { flexGrow: 1 },
-  // 64 holds a two-line toast, so the panel gives way before the two could overlap.
+  // 64 holds a two-line toast. A longer one pushes the panel down rather than cover it.
   aboveSheet: {
     flexGrow: 1,
     justifyContent: 'flex-end',

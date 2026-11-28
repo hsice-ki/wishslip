@@ -11,7 +11,7 @@ import { useTheme } from './theming';
 import { Button, ConfirmButton, Empty, Notice, Sheet, styles, T } from './ui';
 import { columnsFor, GRID_GAP, WishCard } from './WishCard';
 import { WishForm } from './WishForm';
-import { api, errorMessage } from '@/lib/api';
+import { api, briefReason, errorMessage } from '@/lib/api';
 import { flash } from '@/lib/flash';
 import type { Say } from '@/lib/flash';
 import { copy, editLink, shareList } from '@/lib/links';
@@ -49,7 +49,7 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
   const write = <R,>(task: () => Promise<R>) => queued(list.id, task);
 
   function failed(what: string, error: unknown) {
-    say(`${what} ${errorMessage(error)}`, true);
+    say(`${what} ${briefReason(error)}`, true);
     reload();
   }
 
@@ -74,7 +74,7 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
       await write(() => api.updateItem(list.id, wish.id, token, { starred }));
       say(starred ? 'Wish starred' : 'Star removed');
     } catch (error) {
-      failed('The star was not saved.', error);
+      failed('Star not saved.', error);
     }
   }
 
@@ -85,7 +85,7 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
       await write(() => api.reorder(list.id, token, ids));
       say(done);
     } catch (error) {
-      failed('The new order was not saved.', error);
+      failed('Order not saved.', error);
     }
   }
 
@@ -110,9 +110,9 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
   async function copyEditLink() {
     const link = editLink(list.id, token);
     if (await copy(link)) {
-      say('Edit link copied. Keep it private: anyone with it can change this list.');
+      say('Edit link copied. Keep it private.');
     } else {
-      say(`Copy this edit link and keep it private: ${link}`, true);
+      say(`Copy and keep private: ${link}`, true);
     }
   }
 

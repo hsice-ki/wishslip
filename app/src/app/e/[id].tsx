@@ -13,7 +13,7 @@ import {
   T,
   useToast,
 } from '@/components/ui';
-import { errorMessage } from '@/lib/api';
+import { briefReason } from '@/lib/api';
 import { flash } from '@/lib/flash';
 import { adoptList, checkEditLink, importMessage } from '@/lib/owner';
 import type { Outcome } from '@/lib/owner';
@@ -71,7 +71,7 @@ function Importer({ id, token }: { id: string; token: string | null }) {
       // A main wishlist needs a second answer, and an unsaved key needs to be read first.
       if (asMain ? result.saved : result.saved && !data?.couldBeMain) open(result);
     } catch (e) {
-      say(`The list was not added. ${errorMessage(e)}`, true);
+      say(`List not added. ${briefReason(e)}`, true);
     } finally {
       setBusy(false);
     }
