@@ -16,8 +16,10 @@ import {
   styles,
   T,
   TextLink,
+  useToast,
 } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
+import type { Say } from '@/lib/flash';
 import { copy, editLink } from '@/lib/links';
 import { editRoute } from '@/lib/share';
 import { EditKeyError, storage } from '@/lib/storage';
@@ -27,13 +29,14 @@ import { useLoad } from '@/lib/useLoad';
 import { parseEditLink } from '@/lib/wishes';
 
 export default function Settings() {
+  const { say, toast } = useToast();
   return (
-    <Screen documentTitle="Settings · Wishslip">
+    <Screen documentTitle="Settings · Wishslip" toast={toast}>
       <T variant="title">Settings</T>
-      <Name />
-      <Themes />
+      <Name say={say} />
+      <Themes say={say} />
       <OpenEditLink />
-      <EditLinks />
+      <EditLinks say={say} />
       <View>
         <TextLink label="Privacy Policy" href="/legal/privacy" />
         <TextLink label="Terms of Service" href="/legal/terms" />
@@ -42,9 +45,8 @@ export default function Settings() {
   );
 }
 
-function Name() {
+function Name({ say }: { say: Say }) {
   const [name, setName] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // Once only: reloading on focus would overwrite a name that is typed but not saved.
   useEffect(() => {
@@ -56,7 +58,8 @@ function Name() {
 
   async function save() {
     const stored = await storage.setFirstName(name);
-    setMessage(stored ? 'Name saved' : 'This device would not save your name.');
+    if (stored) say('Name saved');
+    else say('This device would not save your name.', true);
   }
 
   return (
@@ -78,24 +81,19 @@ function Name() {
           <Button label="Save name" onPress={save} />
         </>
       )}
-      <Notice text={message} />
     </View>
   );
 }
 
-function Themes() {
+function Themes({ say }: { say: Say }) {
   const { colors } = useTheme();
   const { data, loading, reload, setData } = useLoad(() => storage.extraThemes());
-  const [message, setMessage] = useState<string | null>(null);
 
   async function toggle(theme: Theme, on: boolean) {
     setData((all) => (on ? [...all, theme] : all.filter((t) => t !== theme)));
     const stored = await storage.setThemeEnabled(theme, on);
-    setMessage(
-      stored
-        ? `${themeNames[theme]} theme ${on ? 'added to' : 'removed from'} new lists`
-        : 'This device would not save that choice.',
-    );
+    if (stored) say(`${themeNames[theme]} theme ${on ? 'added to' : 'removed from'} new lists`);
+    else say('This device would not save that choice.', true);
   }
 
   return (
@@ -138,7 +136,6 @@ function Themes() {
           </Pressable>
         ))
       )}
-      <Notice text={message} />
     </View>
   );
 }
@@ -179,9 +176,8 @@ function OpenEditLink() {
   );
 }
 
-function EditLinks() {
+function EditLinks({ say }: { say: Say }) {
   const { colors } = useTheme();
-  const [message, setMessage] = useState<string | null>(null);
   const { data, error, loading, reload } = useLoad(async () => {
     const ids = await storage.ownedListIds();
     return Promise.all(
@@ -198,9 +194,8 @@ function EditLinks() {
   });
 
   async function copyLink(link: string) {
-    setMessage(
-      (await copy(link)) ? 'Edit link copied' : `Copy this edit link and keep it private: ${link}`,
-    );
+    if (await copy(link)) say('Edit link copied');
+    else say(`Copy this edit link and keep it private: ${link}`, true);
   }
 
   const missing = data?.some((entry) => entry.title === null);
@@ -212,7 +207,6 @@ function EditLinks() {
         An edit link opens your list on another device. Anyone who has it can change the list, so
         keep it private.
       </T>
-      <Notice text={message} />
       {!data ? (
         loading ? (
           <Loading label="Loading your lists" />

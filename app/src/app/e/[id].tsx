@@ -3,7 +3,16 @@ import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
-import { backLink, Button, ErrorState, Loading, Notice, Screen, styles, T } from '@/components/ui';
+import {
+  backLink,
+  Button,
+  ErrorState,
+  Loading,
+  Screen,
+  styles,
+  T,
+  useToast,
+} from '@/components/ui';
 import { errorMessage } from '@/lib/api';
 import { flash } from '@/lib/flash';
 import { adoptList, checkEditLink, importMessage } from '@/lib/owner';
@@ -35,7 +44,7 @@ function Importer({ id, token }: { id: string; token: string | null }) {
   const navigation = useNavigation();
   const [added, setAdded] = useState<Outcome | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const { say, toast } = useToast();
 
   function open(result?: Outcome) {
     // Leaving while this ran wins over opening the list.
@@ -54,14 +63,15 @@ function Importer({ id, token }: { id: string; token: string | null }) {
 
   async function store(list: List, asMain: boolean) {
     setBusy(true);
-    setFailure(null);
+    say(null);
     try {
       const result = await adoptList(list, token!, { asMain });
       setAdded(result);
+      say(result.message, !result.saved);
       // A main wishlist needs a second answer, and an unsaved key needs to be read first.
       if (asMain ? result.saved : result.saved && !data?.couldBeMain) open(result);
     } catch (e) {
-      setFailure(`The list was not added. ${errorMessage(e)}`);
+      say(`The list was not added. ${errorMessage(e)}`, true);
     } finally {
       setBusy(false);
     }
@@ -96,7 +106,6 @@ function Importer({ id, token }: { id: string; token: string | null }) {
         <T variant="title">Add this list to this device?</T>
         <T>You will be able to edit it: {data.list.title}</T>
         <T muted>Only add a list you made or were asked to help with.</T>
-        <Notice text={failure} />
         <Button kind="primary" label="Add list" busy={busy} onPress={() => store(data.list, false)} />
         <Button label="Not now" disabled={busy} onPress={() => router.replace('/')} />
       </View>
@@ -109,7 +118,6 @@ function Importer({ id, token }: { id: string; token: string | null }) {
           Links you share into Wishslip on this device would be saved to {data.list.title}. Say yes
           only if this wishlist is yours.
         </T>
-        <Notice text={added.saved ? failure : added.message} />
         <Button
           kind="primary"
           label="Use as main wishlist"
@@ -123,7 +131,6 @@ function Importer({ id, token }: { id: string; token: string | null }) {
     body = (
       <View style={styles.section}>
         <T variant="title">{data.list.title}</T>
-        <Notice text={added.message} />
         <Button
           kind="primary"
           label="Open list"
@@ -135,5 +142,9 @@ function Importer({ id, token }: { id: string; token: string | null }) {
     );
   }
 
-  return <Screen documentTitle="Opening edit link · Wishslip">{body}</Screen>;
+  return (
+    <Screen documentTitle="Opening edit link · Wishslip" toast={toast}>
+      {body}
+    </Screen>
+  );
 }

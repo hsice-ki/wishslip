@@ -17,6 +17,7 @@ import {
   TextLink,
   Toast,
   readingTime,
+  useToast,
 } from '../ui';
 import type { Note } from '@/lib/flash';
 
@@ -285,6 +286,67 @@ describe('toast', () => {
     focusOn(button('Star'));
     wait(readingTime('Wish starred'));
     expect(region().textContent).toBe('');
+  });
+});
+
+function SheetToasting() {
+  const { say, toast } = useToast();
+  const [open, setOpen] = useState(false);
+  return (
+    <Screen documentTitle="List" toast={toast}>
+      <ErrorState page title="My list" message="" />
+      <Button label="Star" onPress={() => say('Wish starred')} />
+      <Button label="Edit" onPress={() => setOpen(true)} />
+      {open ? (
+        <Sheet title="Edit wish" onClose={() => setOpen(false)}>
+          <Button label="Move later" onPress={() => say('Order saved')} />
+        </Sheet>
+      ) : null}
+    </Screen>
+  );
+}
+
+describe('toast over a sheet', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const shown = () =>
+    [...document.querySelectorAll('[aria-live="polite"]')].filter((e) => e.textContent);
+
+  test('a message said while it is open shows inside the dialog, once', () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Move later'));
+    expect(shown()).toHaveLength(1);
+    expect(one('[role="dialog"]').contains(shown()[0])).toBe(true);
+    // Closing hands the same message to the screen's live region.
+    click(button('Close'));
+    expect(shown().map((e) => e.textContent)).toEqual(['Order saved']);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    wait(readingTime('Order saved'));
+    expect(shown()).toHaveLength(0);
+  });
+
+  test('an earlier message waits under the sheet and comes back after it', () => {
+    render(<SheetToasting />);
+    click(button('Star'));
+    click(button('Edit'));
+    expect(shown()).toHaveLength(0);
+    wait(600_000);
+    click(button('Close'));
+    expect(shown().map((e) => e.textContent)).toEqual(['Wish starred']);
+  });
+
+  test('Dismiss inside the sheet clears it and keeps focus in the sheet', async () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Move later'));
+    focusOn(button('Dismiss'));
+    click(button('Dismiss'));
+    // The mutation observer reports in a microtask.
+    await act(async () => {});
+    expect(shown()).toHaveLength(0);
+    expect(one('[role="dialog"]').contains(document.activeElement)).toBe(true);
   });
 });
 
