@@ -54,6 +54,28 @@ describe('parser', () => {
   it('returns nulls for a page with nothing', () => {
     expect(Object.values(parseUnfurl('', BASE))).toEqual([null, null, null, null, null]);
   });
+
+  it.each([
+    ['https://books.toscrape.com/x', '', 'A Light in the Attic | Books to Scrape - Sandbox', 'A Light in the Attic'],
+    ['https://cdn.example/x', 'The Tea Shop', 'Teapot – The Tea Shop', 'Teapot'],
+    ['https://www.acme.co.uk/x', '', 'Anvil - Large - Acme UK | ACME', 'Anvil - Large'],
+    ['https://www.acme.com/x', '', 'Acme Anvil - 5 kg - Acme', 'Acme Anvil - 5 kg'],
+    ['https://www.acme.com/x', '', 'Anvil - Large - Black', 'Anvil - Large - Black'],
+    ['https://www.acme.com/x', '', 'Acme - Anvil', 'Acme - Anvil'],
+    ['https://www.acme.com/x', 'Acme', 'Acme', 'Acme'],
+    ['https://www.acme.com/x', '', 'Anvil-Acme|Acme', 'Anvil-Acme|Acme'],
+    ['https://www.hm.com/x', '', 'Shirt - Ashmere', 'Shirt - Ashmere'],
+    ['https://www.hm.com/x', '', 'Shirt | H&M', 'Shirt'],
+    ['http://93.184.216.34/x', '', 'Lego set - 216', 'Lego set - 216'],
+  ])('strips only a site suffix: %s %s %s', (url, siteName, raw, expected) => {
+    const html = `<meta property="og:site_name" content="${siteName}"><title>${raw}</title>`;
+    expect(parseUnfurl(html, url).title).toBe(expected);
+  });
+
+  it('strips the suffix from og:title, which wins over title', () => {
+    const html = `<title>Other</title><meta property="og:title" content="Teapot | Shop">`;
+    expect(parseUnfurl(html, BASE).title).toBe('Teapot');
+  });
 });
 
 describe('SSRF guard', () => {

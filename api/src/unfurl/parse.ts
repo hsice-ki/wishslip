@@ -73,6 +73,32 @@ function jsonLdPrice(scripts: string[]): string | null {
   return null;
 }
 
+const squash = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+// shortcut: guesses two-part suffixes like co.uk; use a public suffix list if other endings matter.
+function brandLabel(url: string): string {
+  const labels = new URL(url).hostname.split('.');
+  const twoPart = labels.at(-1)!.length === 2 && /^(co|com|net|org|ac|gov|edu)$/.test(labels.at(-2) ?? '');
+  const label = labels.at(twoPart ? -3 : -2) ?? '';
+  return /^\d+$/.test(label) ? '' : label;
+}
+
+function stripSiteSuffix(title: string, names: string[]): string {
+  const needles = names.map(squash).filter(Boolean);
+  // Even indexes are segments, odd ones the separators, so what is kept rejoins unchanged.
+  const parts = title.split(/( [|–-] )/);
+  const isSite = (index: number) => {
+    const segment = squash(parts[index]);
+    // Very short names occur inside ordinary words, so they must match the whole segment.
+    return needles.some((needle) => (needle.length < 4 ? segment === needle : segment.includes(needle)));
+  };
+  // Cut at the last run of site segments, taking any tagline after it; the first segment always stays.
+  let cut = parts.length - 1;
+  while (cut >= 2 && !isSite(cut)) cut -= 2;
+  while (cut >= 4 && isSite(cut - 2)) cut -= 2;
+  return cut >= 2 ? parts.slice(0, cut - 1).join('') : title;
+}
+
 export function parseUnfurl(html: string, url: string): Unfurl {
   const meta = new Map<string, string>();
   const scripts: string[] = [];
@@ -106,10 +132,14 @@ export function parseUnfurl(html: string, url: string): Unfurl {
   });
   parser.end(html);
 
+  const siteName = clean(meta.get('og:site_name'), 200);
+  // Stripped before the 200 cap, which could otherwise cut a suffix in half.
+  const fullTitle = clean(meta.get('og:title'), 1000) ?? clean(title, 1000);
+
   return {
-    title: clean(meta.get('og:title'), 200) ?? clean(title, 200),
+    title: fullTitle && clean(stripSiteSuffix(fullTitle, [siteName ?? '', brandLabel(url)]), 200),
     imageUrl: absoluteWebUrl(meta.get('og:image'), url),
-    siteName: clean(meta.get('og:site_name'), 200),
+    siteName,
     siteIcon: absoluteWebUrl(icon, url),
     price:
       formatPrice(meta.get('product:price:amount'), meta.get('product:price:currency')) ??
