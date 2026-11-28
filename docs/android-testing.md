@@ -1,6 +1,6 @@
 # Android emulator testing
 
-Status: emulator, API, unit tests and typecheck verified. Debug build installs (see section 5). The app does not load data yet: "Could not reach Wishslip" (open issue in section 5), so screenshots of the real flow are not done.
+Status: emulator, API, tests, typecheck, debug build and install verified. The app now loads data on the host LAN IP. Baseline screenshots are partial: add-wish flow done, occasion-list flow blocked by a bundle reload loop (section 5).
 
 Paths below use the Windows layout this was verified on. Git Bash syntax unless noted.
 
@@ -73,10 +73,19 @@ EXPO_PUBLIC_API_URL=http://10.0.2.2:8787 CI=1 npx expo run:android --device emul
 
 `CI=1` stops Metro's file watcher. Keep the Metro that Expo starts running; the device loads the JS bundle from it.
 
-Known, unresolved:
+Network (diagnosed, verified 2026-11-28):
 
-- The app shows "Could not reach Wishslip" (`network` ApiError). The emulator reaches `10.0.2.2:8787` with raw HTTP (`toybox nc`), but wrangler logs no request from the app. Restarting Metro with `EXPO_PUBLIC_API_URL=http://localhost:8787` plus `adb reverse tcp:8787 tcp:8787` did not fix it. Not diagnosed yet.
-- `expo run:android` rewrites `app/package.json` (`android` script → `expo run:android`). Build from the copy, or run `git checkout -- app/package.json` afterward.
+- Wrangler logs a request from the app for `POST /api/lists`, `GET /api/lists/...`, and `POST /api/unfurl` only when the bundle has `EXPO_PUBLIC_API_URL=http://192.168.0.107:8787` (host LAN IP). With `http://10.0.2.2:8787` the app makes no request that reaches wrangler, and the home screen shows "Could not reach Wishslip". Raw HTTP from the emulator to `10.0.2.2:8787` works, so the failure is the app's networking path, not the host. Cause not identified.
+- `EXPO_PUBLIC_API_URL` is inlined by Metro at bundle time. A process env var beats `app/.env.local`. Put the value in `C:\wb\app\.env.local` (git-ignored by `app/.gitignore` `.env*.local`) and start Metro with no `EXPO_PUBLIC_API_URL` in its env. Check the served bundle: `curl -s "http://127.0.0.1:8081/node_modules/expo-router/entry.bundle?platform=android&dev=true&minify=false" | grep -o 'EXPO_PUBLIC_API_URL[^}]\{0,60\}'`.
+- Launch: `adb shell am start -n app.wishslip/.MainActivity`, dismiss "Nearby devices" with Don't allow, then pick `Wishslip` under RECENTLY OPENED in the dev launcher. Deep links into the dev client did not load the app reliably.
+- Open issue: after opening Add-a-wish, the dev client re-downloads the bundle repeatedly (Metro logs `entry.bundle (1 module)` each time), which resets the screen. Not diagnosed.
+
+Product findings (baseline flow):
+
+- Paste `https://books.toscrape.com/catalogue/a-light-in-the-attic_1000/index.html` into Link, then "Fill in details": Title and Site icon fill; Price stays empty and Picture stays "No picture". `POST /api/unfurl` returns `price: null`, `imageUrl: null`, though the page has `<p class="price_color">£51.77</p>` and no `og:image`. Price is a parser gap, picture is a source limitation.
+- "Most wanted" is a No / Yes, star it toggle in the form; adding the wish with Yes stars it (★ on the list).
+- Form Add button is at the bottom of the sheet; scroll down.
+
 
 ## 6. Drive the app with adb
 
