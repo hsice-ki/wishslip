@@ -51,6 +51,70 @@ describe('home', () => {
   });
 });
 
+describe('lists that fail to load', () => {
+  async function offline() {
+    const d = setup();
+    await d.storage.saveEditToken('M', 't', { main: true, own: true });
+    await d.storage.saveEditToken('O', 'o');
+    await d.home().loadHome();
+    jest.spyOn(d.api, 'getList').mockRejectedValue(new d.ApiError('network', 0, 'x'));
+    return d;
+  }
+
+  it('names them from the last good load and offers one notice for all', async () => {
+    const d = await offline();
+    const data = await d.home().loadHome();
+    expect(data.owned.map((o) => o.name)).toEqual(['M', 'O']);
+    expect(d.home().groupFailures(data)).toEqual({
+      title: '2 lists did not load',
+      message:
+        'Not loaded: M and O. Could not reach Wishslip. Check your connection and try again.',
+      needsEditLink: false,
+    });
+  });
+
+  it('forgets a name with its list, and leaves a single failure to its own row', async () => {
+    const d = await offline();
+    await d.storage.forgetList('O');
+    expect(await d.storage.listNames()).toEqual([{ id: 'M', title: 'M' }]);
+    expect(d.home().groupFailures(await d.home().loadHome())).toBeNull();
+  });
+
+  const failure = (id: string, error: unknown, name?: string) => ({ id, error, name });
+
+  it('counts unnamed lists and gives each reason when they differ', () => {
+    const d = setup();
+    const network = new d.ApiError('network', 0, 'x');
+    const limited = new d.ApiError('rate_limited', 429, 'x');
+    const group = (owned: ReturnType<typeof failure>[]) =>
+      d.home().groupFailures({ owned, mainId: null, mainError: null });
+    expect(group([failure('a', network, 'Sam'), failure('b', network)])?.message).toContain(
+      'Not loaded: Sam and 1 more.',
+    );
+    const mixed = group([failure('a', network, 'Sam'), failure('b', limited)]);
+    expect(mixed?.message.split('\n')).toEqual([
+      expect.stringMatching(/^Sam: Could not reach/),
+      expect.stringMatching(/^A list: Too many requests/),
+    ]);
+    expect(mixed?.needsEditLink).toBe(false);
+  });
+
+  it('ignores lists that need their own row, and counts a main wishlist once', () => {
+    const d = setup();
+    const network = new d.ApiError('network', 0, 'x');
+    const gone = failure('g', new d.ApiError('gone', 410, 'x'), 'Old');
+    const group = (owned: ReturnType<typeof failure>[], mainError: unknown) =>
+      d.home().groupFailures({ owned, mainId: 'M', mainError });
+    const refused = failure('r', new d.ApiError('forbidden', 403, 'x'), 'Bea');
+    expect(group([gone, refused, failure('a', network)], null)).toBeNull();
+    expect(group([failure('M', network)], network)).toBeNull();
+    expect(group([failure('a', network, 'Sam')], network)?.message).toContain(
+      'Sam and your wishlist.',
+    );
+    expect(group([failure('a', network)], new d.ApiError('conflict', 409, 'x'))).toBeNull();
+  });
+});
+
 describe('choosing a list for a shared link', () => {
   async function twoMains(gone: string[] = []) {
     const d = setup(gone);

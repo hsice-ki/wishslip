@@ -11,6 +11,7 @@ export const base = {
     line: '#D9DDDA',
     control: '#788286',
     hover: '#E4E7E4',
+    danger: '#B3261E',
   },
   dark: {
     ground: '#15191B',
@@ -20,6 +21,7 @@ export const base = {
     line: '#323A3E',
     control: '#737E83',
     hover: '#2B3337',
+    danger: '#F2958C',
   },
 };
 

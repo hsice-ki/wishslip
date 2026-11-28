@@ -1,22 +1,67 @@
-import { api, isGone } from './api';
-import { ensureMainList, recoverOwnMain } from './owner';
+import { api, ApiError, errorMessage, isGone, isRefused } from './api';
+import { ensureMainList, isEditKeyError, recoverOwnMain } from './owner';
 import { storage } from './storage';
 import type { List, ListData } from './types';
 
-export type Owned = { id: string; data?: ListData; error?: unknown };
+/** `name` is the title last seen on this device, for a list that did not load. */
+export type Owned = { id: string; data?: ListData; error?: unknown; name?: string };
 
 async function loadOwned(): Promise<Owned[]> {
   const ids = await storage.ownedListIds();
+  const names = new Map((await storage.listNames()).map((n) => [n.id, n.title]));
   return Promise.all(
     ids.map(async (id) => {
       try {
         // Fetching with the token also counts as activity, so lists in use do not expire.
-        return { id, data: await api.getList(id, await storage.editToken(id)) };
+        const data = await api.getList(id, await storage.editToken(id));
+        const { title } = data.list;
+        if (names.get(id) !== title) await storage.saveListName({ id, title });
+        return { id, data };
       } catch (error) {
-        return { id, error };
+        return { id, error, name: names.get(id) };
       }
     }),
   );
+}
+
+const sentence = (parts: string[]) =>
+  parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+
+/** Retrying cannot fix a gone list or a refused key, so each keeps a row with its own buttons. */
+export const needsOwnRow = (error: unknown) => isGone(error) || isRefused(error);
+
+/** Folds two or more failed loads into one notice with one retry. Null when there are fewer. */
+export function groupFailures({
+  owned,
+  mainId,
+  mainError,
+}: {
+  owned: Owned[];
+  mainId: string | null;
+  mainError: unknown;
+}) {
+  const failed: Pick<Owned, 'name' | 'error'>[] = owned.filter(
+    (o) => !o.data && !needsOwnRow(o.error),
+  );
+  // A main wishlist that was never set up has no row of its own, but its load failed too.
+  const elsewhere = mainError instanceof ApiError && mainError.code === 'conflict';
+  if (mainError && !elsewhere && !owned.some((o) => o.id === mainId && !o.data)) {
+    failed.push({ name: 'your wishlist', error: mainError });
+  }
+  if (failed.length < 2) return null;
+
+  const reasons = [...new Set(failed.map((f) => errorMessage(f.error)))];
+  const named = failed.flatMap((f) => (f.name ? [f.name] : []));
+  const others = failed.length - named.length;
+  if (named.length && others) named.push(`${others} more`);
+  return {
+    title: `${failed.length} lists did not load`,
+    message:
+      reasons.length === 1
+        ? [named.length ? `Not loaded: ${sentence(named)}.` : '', reasons[0]].join(' ').trim()
+        : failed.map((f) => `${f.name ?? 'A list'}: ${errorMessage(f.error)}`).join('\n'),
+    needsEditLink: failed.some((f) => isEditKeyError(f.error)),
+  };
 }
 
 /** Nothing here removes a key: a "gone" answer can come from a wrong address or database. */

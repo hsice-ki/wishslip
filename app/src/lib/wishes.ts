@@ -64,6 +64,22 @@ export function formatDate(iso: string): string {
   });
 }
 
+/** The one banner above an owner's list, or null when there is nothing to warn about. */
+export function ownerBanner(list: List, now = new Date()): string | null {
+  const ended = list.kind === 'occasion' && list.ended;
+  const date = expiresSoon(list, now) ? formatDate(list.expiresAt!) : null;
+  if (ended) {
+    const deadline = date
+      ? ` If you have not chosen by ${date}, unclaimed wishes move to your wishlist and this list is deleted.`
+      : '';
+    return `This occasion has passed. Choose what happens to the list.${deadline}`;
+  }
+  if (!date) return null;
+  return list.kind === 'occasion' && list.eventDate
+    ? `On ${date}, unclaimed wishes move to your wishlist and this list is deleted.`
+    : `This list will be deleted on ${date} if it stays unused. Opening it counts as use.`;
+}
+
 export const wishCount = (n: number) => `${n} ${n === 1 ? 'wish' : 'wishes'}`;
 
 export function moveMessage(moved: number, skipped = 0): string {

@@ -10,6 +10,7 @@ import {
   listChanges,
   localToday,
   moveMessage,
+  ownerBanner,
   parseEditLink,
   isRealDate,
   moveWish,
@@ -102,6 +103,21 @@ describe('dates and links', () => {
     expect(localToday(new Date(2026, 0, 5, 23, 30))).toBe('2026-01-05');
     expect(tomorrowUtc(now)).toBe('2026-12-27');
     expect(latestDate(now)).toBe('2031-12-26');
+  });
+
+  it('puts one banner on an ended list, with the deadline once it is near', () => {
+    const soon = { expiresAt: '2027-01-02T00:00:00Z' };
+    expect(ownerBanner(list({ ended: true }), now)).toBe(
+      'This occasion has passed. Choose what happens to the list.',
+    );
+    expect(ownerBanner(list({ ...soon, ended: true }), now)).toBe(
+      'This occasion has passed. Choose what happens to the list. If you have not chosen by January 2, 2027, unclaimed wishes move to your wishlist and this list is deleted.',
+    );
+    expect(ownerBanner(list(soon), now)).toContain('On January 2, 2027, unclaimed wishes move');
+    expect(ownerBanner(list({ ...soon, kind: 'main', eventDate: null }), now)).toContain(
+      'if it stays unused',
+    );
+    expect(ownerBanner(list(), now)).toBeNull();
   });
 
   it('words a partial move', () => {
@@ -241,6 +257,9 @@ describe('theme contrast (WCAG)', () => {
         expect([theme, ratio(t.onAccent, t.accent) >= 4.5]).toEqual([theme, true]);
         expect([theme, ratio(t.mark, t.ground) >= 3]).toEqual([theme, true]);
         expect([theme, ratio(t.mark, t.card) >= 3]).toEqual([theme, true]);
+      }
+      for (const background of [c.ground, c.card, c.hover]) {
+        expect(ratio(c.danger, background)).toBeGreaterThanOrEqual(4.5);
       }
     });
   }

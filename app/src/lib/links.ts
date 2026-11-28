@@ -2,6 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { Linking, Platform, Share } from 'react-native';
 
 import { apiOrigin } from './api';
+import type { Note } from './flash';
 import { toHttpUrl } from './wishes';
 
 export const webOrigin = () => (Platform.OS === 'web' ? window.location.origin : apiOrigin());
@@ -18,7 +19,7 @@ export async function copy(text: string): Promise<boolean> {
 }
 
 /** Returns a message to show, or null when the system share sheet handled it. */
-export async function shareList(listId: string): Promise<string | null> {
+export async function shareList(listId: string): Promise<Note | null> {
   const url = shareLink(listId);
   try {
     if (Platform.OS !== 'web') {
@@ -32,7 +33,8 @@ export async function shareList(listId: string): Promise<string | null> {
   } catch (error) {
     if ((error as Error).name === 'AbortError') return null;
   }
-  return (await copy(url)) ? 'Share link copied' : `Copy this link to share it: ${url}`;
+  if (await copy(url)) return { text: 'Share link copied' };
+  return { text: `Copy this link to share it: ${url}`, keep: true };
 }
 
 export function openShop(value: string): void {

@@ -163,6 +163,16 @@ export function createStorage(
     }
   }
 
+  /** Adds an entry to a list-name index, or renames the one with its id. */
+  const upsert = (key: string, entry: SavedList) =>
+    update<SavedList>(key, (all) =>
+      all.some((f) => f.id === entry.id)
+        ? all.map((f) => (f.id === entry.id ? entry : f))
+        : [...all, entry],
+    );
+  const drop = (key: string, listId: string) =>
+    update<SavedList>(key, (all) => all.filter((f) => f.id !== listId));
+
   return {
     ownerKey(): Promise<string> {
       ownerKeyPromise ??= loadOwnerKey().catch((error) => {
@@ -226,6 +236,7 @@ export function createStorage(
       // The index goes first, so a half-finished forget never looks like a lost key.
       await update<string>('owned', (ids) => ids.filter((id) => id !== listId));
       await write(secrets, `edit.${listId}`, null);
+      await drop('names', listId);
       for (const key of ['main', 'ownMain']) {
         if ((await loadOrNull(secrets, key)) === listId) await write(secrets, key, null);
       }
@@ -235,15 +246,13 @@ export function createStorage(
     saveClaimToken: (itemId: string, token: string) => write(secrets, `claim.${itemId}`, token),
     removeClaimToken: (itemId: string) => write(secrets, `claim.${itemId}`, null),
 
+    /** Titles of owned lists, kept so a list that fails to load can still be named. */
+    listNames: () => readArray<SavedList>('names'),
+    saveListName: (entry: SavedList) => upsert('names', entry),
+
     friends: () => readArray<SavedList>('friends'),
-    saveFriend: (entry: SavedList) =>
-      update<SavedList>('friends', (all) =>
-        all.some((f) => f.id === entry.id)
-          ? all.map((f) => (f.id === entry.id ? entry : f))
-          : [...all, entry],
-      ),
-    removeFriend: (listId: string) =>
-      update<SavedList>('friends', (all) => all.filter((f) => f.id !== listId)),
+    saveFriend: (entry: SavedList) => upsert('friends', entry),
+    removeFriend: (listId: string) => drop('friends', listId),
 
     firstName: async () => (await loadOrNull(plain, 'firstName')) ?? '',
     setFirstName: (name: string) => write(plain, 'firstName', name.trim().slice(0, 40) || null),

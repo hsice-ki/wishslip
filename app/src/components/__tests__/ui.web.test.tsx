@@ -15,7 +15,10 @@ import {
   Screen,
   Sheet,
   TextLink,
+  Toast,
+  readingTime,
 } from '../ui';
+import type { Note } from '@/lib/flash';
 
 // ui.tsx borrows one view from each, and the real packages need a native runtime.
 jest.mock('react-native-reanimated', () => ({
@@ -211,4 +214,88 @@ test('the web style layer covers hover, pressed and disabled', () => {
   expect(css).toContain('@media (hover:hover)');
   expect(css).toContain('cursor:not-allowed');
   expect(css).toContain('text-decoration:underline');
+});
+
+function Toasting({ first, onDismiss }: { first: Note; onDismiss?: () => void }) {
+  const [note, setNote] = useState<Note | null>(null);
+  const dismiss = () => {
+    onDismiss?.();
+    setNote(null);
+  };
+  return (
+    <Screen documentTitle="List" toast={<Toast note={note} onDismiss={dismiss} />}>
+      <ErrorState page title="My list" message="" />
+      <Button label="Star" onPress={() => setNote({ ...first })} />
+    </Screen>
+  );
+}
+
+const region = () => one('[aria-live="polite"]');
+const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
+
+describe('toast', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test('fills a live region that was already there, outside the scrolling page', () => {
+    render(<Toasting first={{ text: 'Wish starred' }} />);
+    const live = region();
+    expect(live.textContent).toBe('');
+    click(button('Star'));
+    expect(region()).toBe(live);
+    expect(live.textContent).toBe('Wish starred');
+    expect(one('main').contains(live)).toBe(false);
+  });
+
+  test('leaves after the reading time, and a repeat starts the time again', () => {
+    render(<Toasting first={{ text: 'Wish starred' }} />);
+    const time = readingTime('Wish starred');
+    expect(time).toBeGreaterThanOrEqual(5000);
+    click(button('Star'));
+    wait(time - 1);
+    click(button('Star'));
+    wait(time - 1);
+    expect(region().textContent).toBe('Wish starred');
+    wait(1);
+    expect(region().textContent).toBe('');
+    expect(document.querySelector('[aria-label="Dismiss"]')).toBeNull();
+  });
+
+  test('a message to keep stays until Dismiss, and focus goes back', () => {
+    const onDismiss = jest.fn();
+    render(<Toasting first={{ text: 'Not saved.', keep: true }} onDismiss={onDismiss} />);
+    focusOn(button('Star'));
+    click(button('Star'));
+    wait(600_000);
+    expect(onDismiss).not.toHaveBeenCalled();
+    focusOn(button('Dismiss'));
+    click(button('Dismiss'));
+    wait(1);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(region().textContent).toBe('');
+    expect(document.activeElement).toBe(button('Star'));
+  });
+
+  test('waits while it has focus, then carries on', () => {
+    render(<Toasting first={{ text: 'Wish starred' }} />);
+    click(button('Star'));
+    focusOn(button('Dismiss'));
+    wait(600_000);
+    expect(region().textContent).toBe('Wish starred');
+    focusOn(button('Star'));
+    wait(readingTime('Wish starred'));
+    expect(region().textContent).toBe('');
+  });
+});
+
+test('delete buttons are drawn apart from other buttons', () => {
+  render(
+    <>
+      <ConfirmButton label="Delete list" question="?" confirmLabel="Yes" onConfirm={() => {}} />
+      <Button label="Keep this list" />
+    </>,
+  );
+  const edge = (name: string) => getComputedStyle(button(name)).borderTopWidth;
+  expect(edge('Delete list')).toBe('2px');
+  expect(edge('Keep this list')).toBe('1px');
 });

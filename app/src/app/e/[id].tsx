@@ -40,7 +40,7 @@ function Importer({ id, token }: { id: string; token: string | null }) {
   function open(result?: Outcome) {
     // Leaving while this ran wins over opening the list.
     if (!navigation.isFocused()) return;
-    if (result) flash(id, result.message);
+    if (result) flash(id, result.message, !result.saved);
     router.replace({ pathname: '/l/[id]', params: { id } });
   }
 
@@ -129,7 +129,7 @@ function Importer({ id, token }: { id: string; token: string | null }) {
           label="Open list"
           href={{ pathname: '/l/[id]', params: { id } }}
           replace
-          onPress={() => flash(id, added.message)}
+          onPress={() => flash(id, added.message, !added.saved)}
         />
       </View>
     );

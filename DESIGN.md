@@ -22,6 +22,7 @@ Every wish card is a product picture above a slip of details, separated by a fin
 | `line` | `#D9DDDA` | `#323A3E` | Perforation, dividers |
 | `control` | `#788286` | `#737E83` | Borders of buttons, inputs and unselected chips (at least 3:1 on `ground`, `card` and `hover`) |
 | `hover` | `#E4E7E4` | `#2B3337` | Web hover and pressed background of buttons, links, rows and chips. The filled primary button underlines its label instead |
+| `danger` | `#B3261E` | `#F2958C` | Text and 2px border of buttons that delete (AA on `ground`, `card` and `hover`) |
 
 Theme accents (one per list, used on the primary button, star, header mark, focus ring). Light / dark values:
 

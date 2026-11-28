@@ -15,8 +15,8 @@ import {
   T,
   Tap,
 } from '@/components/ui';
-import { ApiError, errorMessage, isGone } from '@/lib/api';
-import { loadHome } from '@/lib/home';
+import { ApiError, errorMessage, isGone, isRefused } from '@/lib/api';
+import { groupFailures, loadHome, needsOwnRow } from '@/lib/home';
 import type { Owned } from '@/lib/home';
 import { forgetList, isEditKeyError, MAIN_ELSEWHERE } from '@/lib/owner';
 import type { SavedList } from '@/lib/storage';
@@ -65,6 +65,14 @@ function HomeBody() {
   const mains = data.owned.filter(isMain);
   const occasions = data.owned.filter((o) => !isMain(o));
   const elsewhere = data.mainError instanceof ApiError && data.mainError.code === 'conflict';
+  const failures = groupFailures(data);
+  // Lists covered by the one notice have no row of their own.
+  const rows = (all: Owned[]) =>
+    failures ? all.filter((o) => o.data || needsOwnRow(o.error)) : all;
+  // A failed main wishlist row already says what went wrong.
+  const mainBlock =
+    !!data.mainError &&
+    (elsewhere || (!failures && !mains.some((o) => !o.data)));
 
   return (
     <>
@@ -76,40 +84,47 @@ function HomeBody() {
             : null
         }
       />
-      <View style={styles.section}>
-        <T variant="heading">Main wishlist</T>
-        {mains.map((o) => (
-          <OwnedRow
-            key={o.id}
-            owned={o}
-            onRetry={reload}
-            title={
-              o.data
-                ? homeTitle(o.data.list, data.ownMainId ?? data.mainId, mains.length)
-                : undefined
-            }
-          />
-        ))}
-        {data.mainError ? (
-          <ErrorState
-            title={elsewhere ? MAIN_ELSEWHERE : 'Your wishlist was not set up'}
-            message={
-              elsewhere
-                ? 'It was made on another device or in another browser. Your edit link brings it here.'
-                : errorMessage(data.mainError)
-            }
-            onRetry={elsewhere ? undefined : reload}
-          >
-            {elsewhere || isEditKeyError(data.mainError) ? <OpenEditLink /> : null}
-          </ErrorState>
-        ) : null}
-      </View>
+      {failures ? (
+        <ErrorState title={failures.title} message={failures.message} onRetry={reload}>
+          {failures.needsEditLink ? <OpenEditLink /> : null}
+        </ErrorState>
+      ) : null}
+      {rows(mains).length || mainBlock ? (
+        <View style={styles.section}>
+          <T variant="heading">Main wishlist</T>
+          {rows(mains).map((o) => (
+            <OwnedRow
+              key={o.id}
+              owned={o}
+              onRetry={reload}
+              title={
+                o.data
+                  ? homeTitle(o.data.list, data.ownMainId ?? data.mainId, mains.length)
+                  : undefined
+              }
+            />
+          ))}
+          {mainBlock ? (
+            <ErrorState
+              title={elsewhere ? MAIN_ELSEWHERE : 'Your wishlist was not set up'}
+              message={
+                elsewhere
+                  ? 'It was made on another device or in another browser. Your edit link brings it here.'
+                  : errorMessage(data.mainError)
+              }
+              onRetry={elsewhere ? undefined : reload}
+            >
+              {elsewhere || isEditKeyError(data.mainError) ? <OpenEditLink /> : null}
+            </ErrorState>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.section}>
         <T variant="heading">Occasion lists</T>
         {occasions.length === 0 ? (
           <Empty text="Make a list for a birthday, Christmas or another day." />
         ) : (
-          occasions.map((o) => <OwnedRow key={o.id} owned={o} onRetry={reload} />)
+          rows(occasions).map((o) => <OwnedRow key={o.id} owned={o} onRetry={reload} />)
         )}
         <Button kind="primary" label="New list" href="/new" />
       </View>
@@ -147,25 +162,26 @@ function OwnedRow({
   onRetry: () => void;
   title?: string;
 }) {
-  const { data, error, id } = owned;
+  const { data, error, id, name = 'A list' } = owned;
   if (!data) {
     const gone = isGone(error);
+    const refused = isRefused(error);
     return (
       <ErrorState
-        title={gone ? 'A list is gone' : 'A list did not load'}
+        title={gone ? `${name} is gone` : `${name} did not load`}
         message={gone ? 'It was deleted or has expired.' : errorMessage(error)}
-        onRetry={gone ? undefined : onRetry}
+        onRetry={needsOwnRow(error) ? undefined : onRetry}
       >
-        {gone ? (
+        {refused || isEditKeyError(error) ? <OpenEditLink /> : null}
+        {needsOwnRow(error) ? (
           <Button
-            label="Remove from this device"
+            label={refused ? 'Remove edit link from this device' : 'Remove from this device'}
             onPress={async () => {
               await forgetList(id);
               onRetry();
             }}
           />
         ) : null}
-        {isEditKeyError(error) ? <OpenEditLink /> : null}
       </ErrorState>
     );
   }
