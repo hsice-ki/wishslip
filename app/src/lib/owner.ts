@@ -1,4 +1,4 @@
-import { api, ApiError, errorMessage } from './api';
+import { api, ApiError, errorMessage, isRefused } from './api';
 import type { NewList } from './api';
 import { settled } from './queue';
 import { EditKeyError, storage } from './storage';
@@ -8,12 +8,13 @@ import { moveMessage } from './wishes';
 /** What every owner action tells a screen: where to go, whether the keys stuck, what to say. */
 export type Outcome = { openId: string | null; saved: boolean; message: string };
 
-const UNSAVED = 'This device would not save your edit rights. Copy the edit link now.';
+export const UNSAVED = 'Edit link not saved. Copy it now.';
 
 const outcome = (openId: string | null, saved: boolean, message: string): Outcome => ({
   openId,
   saved,
-  message: saved ? message : `${message === 'List created' ? '' : `${message} `}${UNSAVED}`,
+  // The warning replaces the news, since only one of them fits and it needs acting on.
+  message: saved ? message : UNSAVED,
 });
 
 /** The device's main wishlist id, only while its key can be read. */
@@ -129,7 +130,7 @@ export async function adoptList(
 ): Promise<Outcome> {
   const saved = await storage.saveEditToken(list.id, token, { main: asMain });
   await storage.removeFriend(list.id);
-  return outcome(list.id, saved, 'Edit link opened');
+  return outcome(list.id, saved, asMain ? 'Now your main wishlist' : 'List added');
 }
 
 /** Moves unclaimed wishes of an ended list to the main wishlist. */
@@ -206,9 +207,7 @@ export async function forgetList(listId: string): Promise<void> {
 }
 
 export function importMessage(error: unknown): string {
-  const refused =
-    error instanceof ApiError && (error.code === 'unauthorized' || error.code === 'forbidden');
-  return refused
+  return isRefused(error)
     ? 'The secret part does not match this list. Copy the whole edit link and open it again.'
     : errorMessage(error);
 }

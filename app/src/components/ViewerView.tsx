@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 
 import { ListHeader } from './ListHeader';
-import { Button, Empty, Field, Notice, Sheet, T, TextLink } from './ui';
+import { Button, Empty, Field, Sheet, T, TextLink } from './ui';
 import { WishCard, WishGrid } from './WishCard';
-import { errorMessage } from '@/lib/api';
+import { briefReason } from '@/lib/api';
 import { claimWish, undoClaim } from '@/lib/claims';
+import type { Say } from '@/lib/flash';
 import { storage } from '@/lib/storage';
 import type { Item, ListData } from '@/lib/types';
 import { visibleItems } from '@/lib/wishes';
@@ -13,24 +14,24 @@ type Props = {
   data: ListData;
   setData: (change: (data: ListData) => ListData) => void;
   reload: () => void;
+  say: Say;
 };
 
-const PASSED = 'This occasion has passed, so wishes can no longer be claimed';
+const PASSED = 'This occasion has passed, so wishes can no longer be claimed.';
 
-export function ViewerView({ data, setData, reload }: Props) {
+export function ViewerView({ data, setData, reload, say }: Props) {
   const { list } = data;
   const items = visibleItems(list, data.items, 'viewer');
-  const [message, setMessage] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [mine, setMine] = useState<Record<string, string>>({});
   const [claiming, setClaiming] = useState<Item | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   // Main wishlist claims never reach the owner, so the promise differs by kind.
-  const secrecy =
-    list.kind === 'main' || !list.eventDate
-      ? 'The list owner cannot see this.'
-      : 'The list owner cannot see this until the date has passed.';
+  const forever = list.kind === 'main' || !list.eventDate;
+  const secrecy = forever
+    ? 'The list owner cannot see this.'
+    : 'The list owner cannot see this until the date has passed.';
 
   useEffect(() => {
     let live = true;
@@ -60,8 +61,8 @@ export function ViewerView({ data, setData, reload }: Props) {
       ? await storage.saveFriend({ id: list.id, title: list.title })
       : await storage.removeFriend(list.id);
     setSaved(next);
-    if (!stored) setMessage('This device would not save that. It lasts until you close Wishslip.');
-    else setMessage(next ? "List saved to friends' lists" : "List removed from friends' lists");
+    if (!stored) say('Not saved after you close Wishslip.', true);
+    else say(next ? "List saved to friends' lists" : 'Removed from saved');
   }
 
   async function openClaim(wish: Item) {
@@ -77,16 +78,14 @@ export function ViewerView({ data, setData, reload }: Props) {
     if (result.status === 'claimed') {
       setMine((m) => ({ ...m, [wish.id]: result.token }));
       setClaim(wish.id, { taken: true, name: given || null });
-      setMessage(
-        result.saved
-          ? `Marked as taken. ${secrecy}`
-          : 'Marked as taken. This device would not save it, so undo is only possible now.',
-      );
+      const hidden = forever ? 'Hidden from the owner.' : 'Hidden until the date.';
+      if (result.saved) say(`You're getting this. ${hidden}`);
+      else say("You're getting this. Undo only works now.", true);
     } else if (result.status === 'failed') {
-      setMessage(`The wish was not marked. ${errorMessage(result.error)}`);
+      say(`Not saved. ${briefReason(result.error)}`, true);
     } else {
       // An ended list shows its own notice.
-      setMessage(result.status === 'ended' ? null : 'Someone else just took this wish.');
+      say(result.status === 'ended' ? null : 'Someone else is already getting this.', true);
       reload();
     }
     setBusy(null);
@@ -97,15 +96,15 @@ export function ViewerView({ data, setData, reload }: Props) {
     setBusy(wish.id);
     const result = await undoClaim(list.id, wish.id, mine[wish.id]);
     if (result.status === 'failed') {
-      setMessage(`The claim was not undone. ${errorMessage(result.error)}`);
+      say(`Undo failed. ${briefReason(result.error)}`, true);
     } else {
       setMine(({ [wish.id]: _, ...rest }) => rest);
       if (result.status === 'undone') {
         setClaim(wish.id, null);
-        setMessage('Claim undone');
+        say("Undone. You're no longer getting this.");
       } else {
         reload();
-        setMessage('This claim was made elsewhere, so it cannot be undone here.');
+        say('Claimed elsewhere. You cannot undo it.', true);
       }
     }
     setBusy(null);
@@ -118,7 +117,6 @@ export function ViewerView({ data, setData, reload }: Props) {
         count={items.length}
         action={<Button label={saved ? 'Remove from saved' : 'Save list'} onPress={toggleSaved} />}
       />
-      <Notice text={message} />
       {list.ended ? <T>{PASSED}</T> : null}
       {items.length === 0 ? (
         <Empty text="No wishes yet. Save this list and check back later." />
@@ -138,8 +136,8 @@ export function ViewerView({ data, setData, reload }: Props) {
                 />
               ) : mine[wish.id] ? (
                 <Button
-                  label="Undo claim"
-                  accessibilityLabel={`Undo claim: ${wish.title}`}
+                  label="Undo"
+                  accessibilityLabel={`Undo: ${wish.title}`}
                   busy={busy === wish.id}
                   onPress={() => undo(wish)}
                   style={{ marginHorizontal: 8, marginBottom: 4 }}

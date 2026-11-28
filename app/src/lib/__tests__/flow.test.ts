@@ -3,7 +3,16 @@ import { flash, takeFlash } from '@/lib/flash';
 import { editLink, shareLink } from '@/lib/links';
 import { createLoader } from '@/lib/loader';
 import type { LoadState } from '@/lib/loader';
-import { createLookup, filledIn, relinked, startDraft, typed } from '@/lib/lookup';
+import { ApiError } from '@/lib/api';
+import {
+  createLookup,
+  filledIn,
+  lookupFailure,
+  lookupProblem,
+  relinked,
+  startDraft,
+  typed,
+} from '@/lib/lookup';
 import { queued, settled } from '@/lib/queue';
 import { editRoute, routeToken, shareRoute } from '@/lib/share';
 import type { Unfurl } from '@/lib/types';
@@ -78,7 +87,7 @@ describe('flash messages', () => {
   it('shows once, for the right list', () => {
     flash('a', 'Wish added');
     expect(takeFlash('b')).toBeNull();
-    expect(takeFlash('a')).toBe('Wish added');
+    expect(takeFlash('a')).toEqual({ text: 'Wish added' });
     expect(takeFlash('a')).toBeNull();
   });
 });
@@ -93,6 +102,26 @@ const found = (over: Partial<Unfurl> = {}): Unfurl => ({
 });
 
 describe('wish lookup', () => {
+  const unopened = 'Could not open that link. Check it and try again, or fill in the details below.';
+
+  it('tells a page that would not open from one without details', () => {
+    expect(lookupProblem(found({ title: 'Mug' }))).toBeNull();
+    expect(lookupProblem(found())).toBe(unopened);
+    expect(lookupProblem(found({ siteIcon: 'https://shop.test/i.ico' }))).toBe(unopened);
+    expect(lookupProblem(found({ price: '$9' }))).toBe(
+      'The shop did not share the details. Fill them in below.',
+    );
+  });
+
+  it('asks to check a link the API turns down, and words other failures by cause', () => {
+    expect(lookupFailure(new ApiError('bad_request', 400, 'This address is not allowed'))).toBe(
+      unopened,
+    );
+    expect(lookupFailure(new ApiError('network', 0, 'Request failed'))).toBe(
+      'Could not read that page. Could not reach Wishslip. Check your connection and try again. You can fill in the details below.',
+    );
+  });
+
   it('fills empty fields and keeps typed ones', () => {
     let draft = typed(startDraft({}), 'title', "Mum's mug, size L");
     draft = relinked(draft, 'https://shop.test/a');

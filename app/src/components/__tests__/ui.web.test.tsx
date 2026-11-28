@@ -16,8 +16,12 @@ import {
   Screen,
   Sheet,
   TextLink,
+  Toast,
   Toggle,
+  readingTime,
+  useToast,
 } from '../ui';
+import type { Note } from '@/lib/flash';
 import { colorsFor } from '@/lib/theme';
 
 // ui.tsx borrows one view from each, and the real packages need a native runtime.
@@ -259,4 +263,183 @@ test('the web style layer covers hover, pressed and disabled', () => {
   expect(css).toContain('@media (hover:hover)');
   expect(css).toContain('cursor:not-allowed');
   expect(css).toContain('text-decoration:underline');
+});
+
+function Toasting({ first, onDismiss }: { first: Note; onDismiss?: () => void }) {
+  const [note, setNote] = useState<Note | null>(null);
+  const dismiss = () => {
+    onDismiss?.();
+    setNote(null);
+  };
+  return (
+    <Screen documentTitle="List" toast={<Toast note={note} onDismiss={dismiss} />}>
+      <ErrorState page title="My list" message="" />
+      <Button label="Star" onPress={() => setNote({ ...first })} />
+    </Screen>
+  );
+}
+
+const region = () => one('[aria-live="polite"]');
+const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
+
+describe('toast', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test('fills a live region that was already there, outside the scrolling page', () => {
+    render(<Toasting first={{ text: 'Wish starred' }} />);
+    const live = region();
+    expect(live.textContent).toBe('');
+    click(button('Star'));
+    expect(region()).toBe(live);
+    expect(live.textContent).toBe('Wish starred');
+    expect(one('main').contains(live)).toBe(false);
+  });
+
+  test('leaves after the reading time, and a repeat starts the time again', () => {
+    render(<Toasting first={{ text: 'Wish starred' }} />);
+    const time = readingTime('Wish starred');
+    expect(time).toBeGreaterThanOrEqual(5000);
+    click(button('Star'));
+    wait(time - 1);
+    click(button('Star'));
+    wait(time - 1);
+    expect(region().textContent).toBe('Wish starred');
+    wait(1);
+    expect(region().textContent).toBe('');
+    expect(document.querySelector('[aria-label="Dismiss"]')).toBeNull();
+  });
+
+  test('a message to keep stays until Dismiss, and focus goes back', () => {
+    const onDismiss = jest.fn();
+    render(<Toasting first={{ text: 'Not saved.', keep: true }} onDismiss={onDismiss} />);
+    focusOn(button('Star'));
+    click(button('Star'));
+    wait(600_000);
+    expect(onDismiss).not.toHaveBeenCalled();
+    focusOn(button('Dismiss'));
+    click(button('Dismiss'));
+    wait(1);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(region().textContent).toBe('');
+    expect(document.activeElement).toBe(button('Star'));
+  });
+
+  test('waits while it has focus, then carries on', () => {
+    render(<Toasting first={{ text: 'Wish starred' }} />);
+    click(button('Star'));
+    focusOn(button('Dismiss'));
+    wait(600_000);
+    expect(region().textContent).toBe('Wish starred');
+    focusOn(button('Star'));
+    wait(readingTime('Wish starred'));
+    expect(region().textContent).toBe('');
+  });
+});
+
+function SheetToasting() {
+  const { say, toast } = useToast();
+  const [open, setOpen] = useState(false);
+  const [refresh, setRefresh] = useState<Note | null>(null);
+  return (
+    <Screen
+      documentTitle="List"
+      toast={
+        <>
+          {toast}
+          <Toast note={refresh} onDismiss={() => setRefresh(null)}>
+            <Button label="Try again" />
+          </Toast>
+        </>
+      }
+    >
+      <ErrorState page title="My list" message="" />
+      <Button label="Star" onPress={() => say('Wish starred')} />
+      <Button label="Edit" onPress={() => setOpen(true)} />
+      {open ? (
+        <Sheet title="Edit wish" onClose={() => setOpen(false)}>
+          <Button label="Move later" onPress={() => say('Order saved')} />
+          <Button label="Reload" onPress={() => setRefresh({ text: 'Stale', keep: true })} />
+        </Sheet>
+      ) : null}
+    </Screen>
+  );
+}
+
+describe('toast over a sheet', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  const shown = () =>
+    [...document.querySelectorAll('[aria-live="polite"]')].filter((e) => e.textContent);
+
+  test('a message said while it is open shows inside the dialog, once', () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Move later'));
+    expect(shown()).toHaveLength(1);
+    expect(one('[role="dialog"]').contains(shown()[0])).toBe(true);
+    // Closing hands the same message to the screen's live region.
+    click(button('Close'));
+    expect(shown().map((e) => e.textContent)).toEqual(['Order saved']);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    wait(readingTime('Order saved'));
+    expect(shown()).toHaveLength(0);
+  });
+
+  test('inside a sheet it sits above the panel and is never clamped', () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Move later'));
+    const [live] = shown();
+    const heading = one('[role="dialog"] h2');
+    expect(live.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const text = live.firstElementChild!;
+    expect(getComputedStyle(text).getPropertyValue('-webkit-line-clamp')).toBe('');
+    expect(text.textContent).toBe('Order saved');
+  });
+
+  test('an action stays off the sheet and is back once it closes', () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Reload'));
+    expect(shown().map((e) => e.textContent)).toEqual(['Stale']);
+    expect(document.querySelector('[aria-label="Try again"]')).toBeNull();
+    click(button('Close'));
+    expect(button('Try again')).toBeTruthy();
+  });
+
+  test('an earlier message waits under the sheet and comes back after it', () => {
+    render(<SheetToasting />);
+    click(button('Star'));
+    click(button('Edit'));
+    expect(shown()).toHaveLength(0);
+    wait(600_000);
+    click(button('Close'));
+    expect(shown().map((e) => e.textContent)).toEqual(['Wish starred']);
+  });
+
+  test('Dismiss inside the sheet clears it and keeps focus in the sheet', async () => {
+    render(<SheetToasting />);
+    click(button('Edit'));
+    click(button('Move later'));
+    focusOn(button('Dismiss'));
+    click(button('Dismiss'));
+    // The mutation observer reports in a microtask.
+    await act(async () => {});
+    expect(shown()).toHaveLength(0);
+    expect(one('[role="dialog"]').contains(document.activeElement)).toBe(true);
+  });
+});
+
+test('delete buttons are drawn apart from other buttons', () => {
+  render(
+    <>
+      <ConfirmButton label="Delete list" question="?" confirmLabel="Yes" onConfirm={() => {}} />
+      <Button label="Keep this list" />
+    </>,
+  );
+  const edge = (name: string) => getComputedStyle(button(name)).borderTopWidth;
+  expect(edge('Delete list')).toBe('2px');
+  expect(edge('Keep this list')).toBe('1px');
 });
