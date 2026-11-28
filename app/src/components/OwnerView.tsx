@@ -11,35 +11,31 @@ import { useTheme } from './theming';
 import { Button, ConfirmButton, Empty, Notice, Sheet, styles, T } from './ui';
 import { columnsFor, GRID_GAP, WishCard } from './WishCard';
 import { WishForm } from './WishForm';
-import { api, errorMessage } from '@/lib/api';
-import { flash, takeFlash } from '@/lib/flash';
+import { api, briefReason, errorMessage } from '@/lib/api';
+import { flash } from '@/lib/flash';
+import type { Say } from '@/lib/flash';
 import { copy, editLink, shareList } from '@/lib/links';
 import { deleteList, moveToMain } from '@/lib/owner';
 import type { Outcome } from '@/lib/owner';
 import { queued } from '@/lib/queue';
 import type { Item, ItemInput, List, ListData } from '@/lib/types';
-import {
-  applyOrder,
-  expiresSoon,
-  formatDate,
-  moveWish,
-  visibleItems,
-} from '@/lib/wishes';
+import { applyOrder, moveWish, ownerBanner, visibleItems } from '@/lib/wishes';
 
 type Props = {
   data: ListData;
   token: string;
   setData: (change: (data: ListData) => ListData) => void;
   reload: () => void;
+  say: Say;
   scrollRef: AnimatedRef<Animated.ScrollView>;
 };
 
-export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
+export function OwnerView({ data, token, setData, reload, say, scrollRef }: Props) {
   const { list } = data;
   const items = visibleItems(list, data.items, 'owner');
   const columns = columnsFor(useWindowDimensions().width);
   const ended = list.kind === 'occasion' && list.ended;
-  const [message, setMessage] = useState(() => takeFlash(list.id));
+  const banner = ownerBanner(list);
   const [adding, setAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [endingOpen, setEndingOpen] = useState(true);
@@ -53,7 +49,7 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
   const write = <R,>(task: () => Promise<R>) => queued(list.id, task);
 
   function failed(what: string, error: unknown) {
-    setMessage(`${what} ${errorMessage(error)}`);
+    say(`${what} ${briefReason(error)}`, true);
     reload();
   }
 
@@ -61,14 +57,14 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
     const { item } = await write(() => api.addItem(list.id, token, input));
     setItems((all) => [...all, item]);
     setAdding(false);
-    setMessage('Wish added');
+    say('Wish added');
   }
 
   async function save(wishId: string, input: ItemInput) {
     const { item } = await write(() => api.updateItem(list.id, wishId, token, input));
     setItems((all) => all.map((w) => (w.id === wishId ? item : w)));
     setEditingId(null);
-    setMessage('Wish saved');
+    say('Wish saved');
   }
 
   async function toggleStar(wish: Item) {
@@ -76,20 +72,20 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
     setItems((all) => all.map((w) => (w.id === wish.id ? { ...w, starred } : w)));
     try {
       await write(() => api.updateItem(list.id, wish.id, token, { starred }));
-      setMessage(starred ? 'Wish starred' : 'Star removed');
+      say(starred ? 'Wish starred' : 'Star removed');
     } catch (error) {
-      failed('The star was not saved.', error);
+      failed('Star not saved.', error);
     }
   }
 
-  async function reorder(next: Item[], note = 'Order saved') {
+  async function reorder(next: Item[], done = 'Order saved') {
     setItems(() => next);
     try {
       const ids = next.map((w) => w.id);
       await write(() => api.reorder(list.id, token, ids));
-      setMessage(note);
+      say(done);
     } catch (error) {
-      failed('The new order was not saved.', error);
+      failed('Order not saved.', error);
     }
   }
 
@@ -108,16 +104,21 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
     await write(() => api.deleteItem(list.id, wish.id, token));
     setItems((all) => all.filter((w) => w.id !== wish.id));
     setEditingId(null);
-    setMessage('Wish deleted');
+    say('Wish deleted');
   }
 
   async function copyEditLink() {
     const link = editLink(list.id, token);
-    setMessage(
-      (await copy(link))
-        ? 'Edit link copied. Keep it private: anyone with it can change this list.'
-        : `Copy this edit link and keep it private: ${link}`,
-    );
+    if (await copy(link)) {
+      say('Edit link copied. Keep it private.');
+    } else {
+      say(`Copy and keep private: ${link}`, true);
+    }
+  }
+
+  async function share() {
+    const note = await shareList(list.id);
+    say(note?.text ?? null, note?.keep);
   }
 
   const card = (wish: Item) => (
@@ -149,7 +150,7 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
         count={items.length}
         action={
           <View style={own.header}>
-            <Button label="Share list" onPress={async () => setMessage(await shareList(list.id))} />
+            <Button label="Share list" onPress={share} />
             <Button label="List settings" onPress={() => setSettingsOpen(true)} />
           </View>
         }
@@ -159,13 +160,13 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
           Open your own list in this app, not from the link, to keep claims hidden.
         </T>
       ) : null}
-      <Notice text={message} />
-      {ended ? (
-        <Banner text="This occasion has passed. Choose what happens to the list.">
-          <Button label="Choose what happens" onPress={() => setEndingOpen(true)} />
+      {banner ? (
+        <Banner text={banner}>
+          {ended ? (
+            <Button label="Choose what happens" onPress={() => setEndingOpen(true)} />
+          ) : null}
         </Banner>
       ) : null}
-      {expiresSoon(list) ? <Banner text={expiryText(list)} /> : null}
 
       {items.length === 0 ? (
         <Empty text="Paste a link to add your first wish.">
@@ -225,7 +226,7 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
           onSaved={(saved) => {
             setData((d) => ({ ...d, list: saved }));
             setSettingsOpen(false);
-            setMessage('List saved');
+            say('Changes saved');
             reload();
           }}
           onStale={reload}
@@ -238,8 +239,8 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
           items={items}
           token={token}
           onClose={() => setEndingOpen(false)}
-          onChanged={(note) => {
-            setMessage(note);
+          onChanged={(text, keep) => {
+            say(text, keep);
             reload();
           }}
         />
@@ -248,17 +249,10 @@ export function OwnerView({ data, token, setData, reload, scrollRef }: Props) {
   );
 }
 
-function leave({ openId, message }: Outcome) {
+function leave({ openId, message, saved }: Outcome) {
   if (!openId) return router.replace('/');
-  flash(openId, message);
+  flash(openId, message, !saved);
   router.replace({ pathname: '/l/[id]', params: { id: openId } });
-}
-
-function expiryText(list: List): string {
-  const date = formatDate(list.expiresAt!);
-  return list.kind === 'occasion' && list.eventDate
-    ? `On ${date}, unclaimed wishes move to your wishlist and this list is deleted.`
-    : `This list will be deleted on ${date} if it stays unused. Opening it counts as use.`;
 }
 
 function Banner({ text, children }: { text: string; children?: React.ReactNode }) {
@@ -379,6 +373,14 @@ function EditSheet({
   );
 }
 
+type Choice = 'move' | 'keep' | 'delete';
+
+const NOT_DONE: Record<Choice, string> = {
+  move: 'The wishes were not moved.',
+  keep: 'The list was not kept.',
+  delete: 'The list was not deleted.',
+};
+
 function EndingSheet({
   list,
   items,
@@ -391,19 +393,19 @@ function EndingSheet({
   token: string;
   onClose: () => void;
   /** The list stays on screen and needs a fresh load. */
-  onChanged: (message: string) => void;
+  onChanged: Say;
 }) {
   const claimed = items.filter((w) => w.claim);
-  const [busy, setBusy] = useState<'move' | 'keep' | 'delete' | null>(null);
+  const [busy, setBusy] = useState<Choice | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function run(choice: 'move' | 'keep' | 'delete', action: () => Promise<void>) {
+  async function run(choice: Choice, action: () => Promise<void>) {
     setBusy(choice);
     setError(null);
     try {
       await action();
     } catch (e) {
-      setError(`That did not work. ${errorMessage(e)}`);
+      setError(`${NOT_DONE[choice]} ${errorMessage(e)}`);
       setBusy(null);
     }
   }
@@ -414,7 +416,7 @@ function EndingSheet({
       // Wishes that did not fit leave this list on screen.
       if (result.openId === list.id) {
         onClose();
-        onChanged(result.message);
+        onChanged(result.message, true);
         return;
       }
       leave(result);

@@ -1,9 +1,10 @@
 import { act } from 'react';
 import type { ReactElement } from 'react';
 import { Platform, StyleSheet } from 'react-native';
+import type { ViewStyle } from 'react-native';
 import { createRoot } from 'test-renderer';
 
-import { Button, Choices, Field, Sheet, styles, TextLink, Toggle } from '../ui';
+import { Button, Choices, Field, Screen, Sheet, styles, TextLink, Toast, Toggle } from '../ui';
 import { colorsFor } from '@/lib/theme';
 
 // ui.tsx borrows one view from each, and the real packages need a native runtime.
@@ -26,6 +27,9 @@ jest.mock('expo-router', () => {
     // Stands in for Link asChild, which hands its child a role and a press handler.
     Link: ({ children }: { children: React.ReactElement }) =>
       cloneElement(children, { role: 'link', onPress: mockPush }),
+    // Both need a navigator around them.
+    Stack: { Screen: () => null },
+    useFocusEffect: () => {},
   };
 });
 
@@ -67,6 +71,36 @@ test('on native links, disabled buttons, chips and fields keep their names and s
   expect(find('Privacy Policy').accessibilityRole).toBe('link');
   expect(find('Open edit link').accessibilityState.disabled).toBe(true);
   expect(find('Title').accessibilityHint).toBe('Shown to friends.');
+});
+
+test('the room under a screen follows the height of a tall toast', async () => {
+  const root = await mount(
+    <Screen
+      documentTitle="List"
+      toast={<Toast note={{ text: 'Not saved.', keep: true }} onDismiss={() => {}} />}
+    >
+      <Button label="Last" />
+    </Screen>,
+  );
+  const flat = (style: unknown) => (StyleSheet.flatten(style as ViewStyle) ?? {}) as ViewStyle;
+  // The test ScrollView keeps its content style as a prop.
+  const room = () => {
+    const [scroll] = root.container.queryAll((n) => !!n.props.contentContainerStyle);
+    return flat(scroll.props.contentContainerStyle).paddingBottom;
+  };
+  // The keyboard view measures itself too, so pick the toast column by its width limit.
+  const [dock] = root.container.queryAll(
+    (n) => !!n.props.onLayout && flat(n.props.style).maxWidth === 720,
+  );
+  const resize = (height: number) =>
+    act(async () => dock.props.onLayout({ nativeEvent: { layout: { height } } }));
+
+  expect(room()).toBe(128);
+  await resize(200);
+  expect(room()).toBe(216);
+  // A short one, or none, falls back to the room that is always there.
+  await resize(20);
+  expect(room()).toBe(128);
 });
 
 test('a sheet keeps its last control above the bottom system bar', async () => {

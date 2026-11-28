@@ -1,3 +1,4 @@
+import { ApiError, errorMessage } from './api';
 import type { Unfurl } from './types';
 import { toHttpUrl } from './wishes';
 
@@ -67,6 +68,24 @@ export function filledIn(draft: Draft, found: Unfurl): Draft {
     }
   }
   return { ...draft, values, auto };
+}
+
+const UNOPENED = 'Could not open that link. Check it and try again, or fill in the details below.';
+
+/** What to say when the lookup itself failed. A bad request means the link was turned down. */
+export function lookupFailure(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'bad_request') return UNOPENED;
+  return `Could not read that page. ${errorMessage(error)} You can fill in the details below.`;
+}
+
+/** What to say about an answer without a title, or null when there is one. */
+export function lookupProblem({ title, imageUrl, price, siteName }: Unfurl): string | null {
+  if (title) return null;
+  if (imageUrl || price || siteName) {
+    return 'The shop did not share the details. Fill them in below.';
+  }
+  // shortcut: a bare page looks the same as a failed one; have the API report reach if that matters.
+  return UNOPENED;
 }
 
 /** Resolves null for an answer that a newer lookup or a changed link has overtaken. */
