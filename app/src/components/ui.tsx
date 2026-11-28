@@ -19,6 +19,7 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -324,6 +325,90 @@ export function Choices<V extends string>({
     </View>
   );
 }
+
+/** An on/off control in token colours. Each platform needs its own drawing to stay visible. */
+export function Toggle({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { colors } = useTheme();
+  const track = value ? colors.mark : colors.control;
+  if (web) {
+    // react-native-web's Switch has a fixed thumb shadow, and its thumb overhangs the track.
+    return createElement(
+      'button',
+      {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': value,
+        'aria-label': label,
+        onClick: (event: MouseEvent) => {
+          // A pressable row around the switch would toggle it a second time.
+          event.stopPropagation();
+          onChange(!value);
+        },
+        style: toggle.button,
+      },
+      createElement(
+        'span',
+        {
+          style: {
+            ...toggle.track,
+            backgroundColor: track,
+            justifyContent: value ? 'flex-end' : 'flex-start',
+          },
+        },
+        createElement('span', { style: { ...toggle.thumb, backgroundColor: colors.card } }),
+      ),
+    );
+  }
+  // Android's thumb overhangs a see-through track, so the thumb itself must show on the row.
+  const androidThumb = value ? colors.mark : colors.muted;
+  return (
+    <Switch
+      accessibilityLabel={label}
+      value={value}
+      onValueChange={onChange}
+      trackColor={{ true: colors.mark, false: colors.control }}
+      // iOS fills the off track from this prop, not from trackColor.
+      ios_backgroundColor={colors.control}
+      thumbColor={Platform.OS === 'android' ? androidThumb : colors.card}
+      hitSlop={12}
+    />
+  );
+}
+
+// DOM styles for the web switch. Forced colours would otherwise erase both shapes.
+const toggle = {
+  button: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 52,
+    height: 44,
+    flexShrink: 0,
+    padding: 0,
+    border: 0,
+    borderRadius: 10,
+    backgroundColor: 'transparent',
+    cursor: 'pointer',
+  },
+  track: {
+    display: 'flex',
+    alignItems: 'center',
+    width: 44,
+    height: 24,
+    borderRadius: 12,
+    padding: '0 3px',
+    forcedColorAdjust: 'none',
+  },
+  thumb: { width: 18, height: 18, borderRadius: 9, forcedColorAdjust: 'none' },
+};
 
 /** A real <header> on web. Native has no such element. */
 export function Header({ children }: { children: ReactNode }) {
@@ -636,6 +721,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
     flexDirection: 'row',
   },
+  inline: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   between: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   section: { gap: 8 },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.45)' },

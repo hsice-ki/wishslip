@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, Switch, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { ThemeMark } from '@/components/ThemeMark';
 import { useTheme } from '@/components/theming';
@@ -16,6 +16,7 @@ import {
   styles,
   T,
   TextLink,
+  Toggle,
 } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import { copy, editLink } from '@/lib/links';
@@ -126,14 +127,10 @@ function Themes() {
           >
             <ThemeMark theme={theme} />
             <T style={styles.grow}>{themeNames[theme]}</T>
-            <Switch
-              accessibilityLabel={`${themeNames[theme]} theme`}
+            <Toggle
+              label={`${themeNames[theme]} theme`}
               value={data.includes(theme)}
-              onValueChange={(on) => toggle(theme, on)}
-              trackColor={{ true: colors.mark, false: colors.muted }}
-              thumbColor={colors.card}
-              {...((Platform.OS === 'web' ? { activeThumbColor: colors.card } : {}) as object)}
-              hitSlop={12}
+              onChange={(on) => toggle(theme, on)}
             />
           </Pressable>
         ))
