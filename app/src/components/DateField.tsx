@@ -19,14 +19,12 @@ export const INCOMPLETE_DATE = 'incomplete';
 export function DateField({ value, onChange, min, max }: Props) {
   const { colors } = useTheme();
   const id = useId();
-  const hintId = `${id}hint`;
-  const hint = `Year-month-day, from ${min} to ${max}`;
   if (Platform.OS !== 'web') {
     return (
       <Field
         label="Date (optional)"
         placeholder="2027-03-14"
-        hint={hint}
+        hint={`Year-month-day, from ${min} to ${max}`}
         value={value}
         onChangeText={onChange}
         maxLength={10}
@@ -34,6 +32,10 @@ export function DateField({ value, onChange, min, max }: Props) {
       />
     );
   }
+  const hintId = `${id}hint`;
+  // The browser input shows its own date format, so the hint gives only the range, in words.
+  const long = new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeZone: 'UTC' });
+  const words = (iso: string) => long.format(new Date(`${iso}T00:00:00Z`));
   type Input = { value: string; validity: { badInput: boolean } };
   const report = (input: Input) =>
     onChange(input.validity.badInput ? INCOMPLETE_DATE : input.value);
@@ -61,7 +63,7 @@ export function DateField({ value, onChange, min, max }: Props) {
         },
       })}
       <T variant="small" muted id={hintId}>
-        {hint}
+        Pick a date from {words(min)} to {words(max)}.
       </T>
     </View>
   );
