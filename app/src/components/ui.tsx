@@ -23,6 +23,7 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import type {
@@ -68,6 +69,18 @@ const variants = StyleSheet.create({
   body: { fontFamily: fonts.regular, fontSize: 16, lineHeight: 23 },
   small: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
 });
+
+/**
+ * Whether buttons fit beside a title: gutters 32, theme mark 28 and two gaps 16, then room for a
+ * 280 title and the owner's two buttons (228), both of which grow with the system font size.
+ */
+export const fitsBeside = (width: number, fontScale: number) =>
+  width >= 76 + (280 + 228) * fontScale;
+
+export function useBeside() {
+  const { width, fontScale } = useWindowDimensions();
+  return fitsBeside(width, fontScale);
+}
 
 type TProps = TextProps & {
   variant?: keyof typeof variants;
@@ -857,7 +870,8 @@ export function Empty({ text, children }: { text: string; children?: ReactNode }
 
 export const styles = StyleSheet.create({
   fill: { flex: 1 },
-  grow: { flex: 1 },
+  // Without minWidth, one long word pushes the controls beside it off a web screen.
+  grow: { flex: 1, minWidth: 0 },
   center: { textAlign: 'center' },
   content: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, gap: 16 },
   main: { gap: 16 },
@@ -971,4 +985,5 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
+  stacked: { flexDirection: 'column', alignItems: 'stretch' },
 });

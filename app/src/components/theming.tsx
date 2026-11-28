@@ -8,11 +8,13 @@ import type { Theme } from '@/lib/types';
 const ThemeContext = createContext<Theme>('plain');
 export const ThemeProvider = ThemeContext.Provider;
 
+export const useScheme = (): Scheme => (useColorScheme() === 'dark' ? 'dark' : 'light');
+
 /** `of` picks a list's own theme where the screen around it has another. */
 export function useTheme(of?: Theme) {
   const around = useContext(ThemeContext);
   const theme = of ?? around;
-  const scheme: Scheme = useColorScheme() === 'dark' ? 'dark' : 'light';
+  const scheme = useScheme();
   return { theme, colors: colorsFor(theme, scheme) };
 }
 
