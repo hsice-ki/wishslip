@@ -1,6 +1,6 @@
 # Android emulator testing
 
-Status: API, emulator, unit tests and typecheck verified. The debug build does **not** yet complete on Windows (see [Known blocker](#known-blocker)), so the app cannot be installed or driven yet.
+Status: emulator, API, unit tests and typecheck verified. Debug build installs (see section 5). The app does not load data yet: "Could not reach Wishslip" (open issue in section 5), so screenshots of the real flow are not done.
 
 Paths below use the Windows layout this was verified on. Git Bash syntax unless noted.
 
@@ -57,33 +57,26 @@ npx tsc --noEmit  # Verified: exit 0
 
 ## 5. Build and install (debug)
 
-Target command:
+Works (verified 2026-11-28): debug APK builds and installs on `emulator-5554`; warm build `BUILD SUCCESSFUL in 1m 3s`; package `app.wishslip` installed.
+
+Required setup on this Windows machine:
+
+1. **Copy, not subst.** Gradle resolves `subst` drives to the real spaced path and CMake breaks. Copy `app/` (excluding generated `android/`) to a short path, e.g. `C:\wb\app`. The `W:` subst attempt failed with "different roots".
+2. **CMake 3.31.6 + ninja 1.12.1 in the SDK.** The bundled CMake 3.22.1 (ninja 1.10.2) fails on paths over 260 characters; ninja 1.12.1 is long-path aware. Install to `%LOCALAPPDATA%\Android\Sdk\cmake\3.31.6`: the Kitware CMake 3.31.6 Windows zip, with `ninja.exe` 1.12.1 from ninja-build copied into its `bin`. Leave `cmake\3.22.1` alone.
+3. **Pin CMake for AGP.** `~/.gradle/init.d/wishslip-cmake.gradle` sets `externalNativeBuild.cmake.version = '3.31.6'` on every project with `android`. Delete it to revert.
+4. Build from the copy:
 
 ```bash
-cd app
-EXPO_PUBLIC_API_URL=http://10.0.2.2:8787 npx expo run:android --device emulator-5554 --variant debug
+cd /c/wb/app
+EXPO_PUBLIC_API_URL=http://10.0.2.2:8787 CI=1 npx expo run:android --device emulator-5554 --variant debug
 ```
 
-Notes:
+`CI=1` stops Metro's file watcher. Keep the Metro that Expo starts running; the device loads the JS bundle from it.
 
-- `expo run:android` rewrites `app/package.json` scripts (`android` → `expo run:android`, `ios` → `expo run:ios`) and creates `app/android/`. Revert the scripts with `git checkout -- app/package.json` before committing. `app/android/` is git-ignored.
-- Cleartext HTTP to `10.0.2.2` was not reached, so no manifest change was needed or made. The debug build type normally allows cleartext; confirm once the install works.
-- The first build downloads Gradle 9.4.1 and the NDK 27.1.12297006. On this machine it took about 13 min before failing.
+Known, unresolved:
 
-## Known blocker
-
-`expo run:android` fails at `:app:buildCMakeDebug[x86_64]` (ninja, CMake 3.22.1 from the SDK):
-
-```
-ninja: error: Stat(...RNGestureHandlerDetectorShadowNode.cpp.o): Filename longer than 260 characters
-```
-
-Two Windows problems stack up:
-
-1. The repo lives under `...\birthday christmas list app\...`. Spaces break the CMake object paths (`mkdir(...birthday_christmas_list_app...)`). Building from a `subst` drive does not help, because Gradle resolves the real path.
-2. Building from a copy at `C:\wb\app` (no spaces) gets past that, but the ninja object path is still 307 characters. Windows `MAX_PATH` (260) applies to this ninja build, and `LongPathsEnabled=1` in the registry does not change it for ninja.
-
-Not yet tried: a newer CMake/ninja in the SDK (`sdkmanager "cmake;3.31.6"`) plus pointing the native modules at it; building on WSL or a Linux/macOS machine.
+- The app shows "Could not reach Wishslip" (`network` ApiError). The emulator reaches `10.0.2.2:8787` with raw HTTP (`toybox nc`), but wrangler logs no request from the app. Restarting Metro with `EXPO_PUBLIC_API_URL=http://localhost:8787` plus `adb reverse tcp:8787 tcp:8787` did not fix it. Not diagnosed yet.
+- `expo run:android` rewrites `app/package.json` (`android` script → `expo run:android`). Build from the copy, or run `git checkout -- app/package.json` afterward.
 
 ## 6. Drive the app with adb
 
