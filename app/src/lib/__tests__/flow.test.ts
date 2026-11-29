@@ -45,6 +45,14 @@ describe('shared into the app', () => {
     });
   });
 
+  it('opens a shared friend list instead of making it a wish', () => {
+    process.env.EXPO_PUBLIC_API_URL = 'https://app.test/';
+    expect(shareRoute({ text: `Our list ${shareLink(id)}` })).toEqual({
+      pathname: '/l/[id]',
+      params: { id },
+    });
+  });
+
   it('keeps plain text as the title', () => {
     expect(shareRoute({ text: 'A blue mug' }).params).toEqual({ url: '', title: 'A blue mug' });
   });

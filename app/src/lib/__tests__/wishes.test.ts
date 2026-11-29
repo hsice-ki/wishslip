@@ -12,6 +12,7 @@ import {
   moveMessage,
   ownerBanner,
   parseEditLink,
+  parseShareLink,
   isRealDate,
   moveWish,
   sortWishes,
@@ -228,6 +229,22 @@ describe('pasted edit links', () => {
     expect(parseEditLink('https://x.test/e/L')).toBeNull();
     expect(parseEditLink('https://x.test/e/L#short')).toBeNull();
     expect(parseEditLink(`https://x.test/e/a/b#${token}`)).toBeNull();
+  });
+});
+
+describe('pasted share links', () => {
+  const id = 'i'.repeat(22);
+
+  it('finds the list id in text from this app only', () => {
+    expect(parseShareLink(`Our list: https://app.test/l/${id}. Enjoy`, 'https://app.test')).toBe(id);
+    expect(parseShareLink(`https://shop.test/l/${id}`, 'https://app.test')).toBeNull();
+    expect(parseShareLink(`https://app.test/l/${id}`, '')).toBeNull();
+  });
+
+  it('refuses edit links and short ids', () => {
+    const origin = 'https://app.test';
+    expect(parseShareLink(`https://app.test/e/${id}#${'t'.repeat(43)}`, origin)).toBeNull();
+    expect(parseShareLink(`https://app.test/l/abc`, origin)).toBeNull();
   });
 });
 

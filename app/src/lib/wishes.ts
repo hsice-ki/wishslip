@@ -148,6 +148,15 @@ export function parseEditLink(text: string): { id: string; token: string } | nul
   return match ? { id: match[1], token: match[2] } : null;
 }
 
+/** The list id of a share link from `origin`. Other sites' "/l/" pages are shops, not lists. */
+export function parseShareLink(text: string, origin: string): string | null {
+  if (!origin) return null;
+  const at = text.toLowerCase().indexOf(`${origin.toLowerCase()}/l/`);
+  const match =
+    at < 0 ? null : text.slice(at + origin.length).match(/^\/l\/([A-Za-z0-9_-]{22})(?![A-Za-z0-9_-])/);
+  return match ? match[1] : null;
+}
+
 /**
  * True for anything that would publish edit rights if saved on a wish. Our ids are 22 characters
  * and tokens 43, which keeps shop addresses with their own "/e/" path out.
