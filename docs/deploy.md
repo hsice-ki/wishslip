@@ -2,7 +2,7 @@
 
 The Worker serves the API, the share-link pages, and the Expo web build from one origin. `npm run deploy` in `api/` builds the web app fresh, applies remote D1 migrations, then deploys the Worker. It stops at the first failure.
 
-Run every command from `api/` unless a step says otherwise. Commands work in cmd and PowerShell.
+Run every command from `api/` unless a step says otherwise. The checklist and redeploy commands work in cmd and PowerShell. The Android section is cmd only.
 
 ## First deploy checklist
 
@@ -39,7 +39,7 @@ After any change to `api/` or `app/`, run `npm run deploy` from `api/`. Migratio
 
 ## Android beta APK
 
-The APK points at the deployed `https` URL. Use a fresh copy under the Desktop, never directly under `C:\`.
+The APK points at the deployed `https` URL. Use a fresh copy under the Desktop, never directly under `C:\`. This section is cmd only: it uses `%USERPROFILE%`, `set`, and `echo`. PowerShell `set CI=1` does not set an environment variable.
 
 1. Set up the build tools once, as in `docs/android-testing.md` sections 1, 2 (CMake and ninja), and the Gradle pin.
 2. Copy the app to a short path under the Desktop and install its dependencies:
@@ -50,17 +50,24 @@ The APK points at the deployed `https` URL. Use a fresh copy under the Desktop, 
    ```
 3. Point the build at the deployed Worker. Use the origin only, no trailing slash and no `/api`:
    ```
-   echo EXPO_PUBLIC_API_URL=https://<your-worker-url> > .env.local
+   echo EXPO_PUBLIC_API_URL=https://<your-worker-url>>.env.local
    ```
    Do not set `EXPO_PUBLIC_API_URL` in the shell. Env vars override `.env.local`, which can leave a wrong URL in the build.
-4. Build and install a release APK (no cleartext override is needed for `https`):
-   ```
-   set CI=1
-   npx expo run:android --variant release
-   ```
-   Release builds sign with the debug keystore, so the APK installs as a sideload for testers. For the APK file itself, use `android\app\build\outputs\apk\release\app-release.apk`.
+4. Build the APK. No cleartext override is needed for `https`. Release builds sign with the debug keystore, so testers sideload the APK.
+   - With a device connected, build and install in one step:
+     ```
+     set CI=1
+     npx expo run:android --variant release
+     ```
+   - Without a device, build the file only (not run). Use the same CMake pin as step 1:
+     ```
+     npx expo prebuild -p android
+     cd android
+     .\gradlew.bat assembleRelease
+     ```
+     The APK is `android\app\build\outputs\apk\release\app-release.apk` under the copy.
 5. Share that APK with testers. Delete the build copy when done.
 
 ## Steps not run
 
-Nothing in this document was run against Cloudflare while it was written. Steps 1 to 6 of the checklist, `npm run deploy`, and the Android build are untested. `wrangler deploy --dry-run` and the refusal path were run locally.
+Nothing in this document was run against Cloudflare while it was written. Steps 1 to 6 of the checklist, `npm run deploy`, the device build, and the no-device `prebuild` plus `gradlew assembleRelease` build are untested. `wrangler deploy --dry-run` and the refusal path were run locally.
