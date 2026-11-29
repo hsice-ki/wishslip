@@ -128,6 +128,7 @@ export function briefReason(error: unknown): string {
     if (error.code === 'bad_request') return 'Check the details.';
   }
   if (error instanceof Error && error.name === 'EditSaveError') return 'Allow storage first.';
+  if (error instanceof Error && error.name === 'ClaimSaveError') return 'Your claim was not sent. Allow storage first.';
   if (error instanceof Error && error.name === 'EditKeyError') return 'Edit key unreadable.';
   return 'Try again.';
 }

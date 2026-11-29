@@ -144,8 +144,13 @@ describe('claims', () => {
   it('stores the token of a claim', async () => {
     const d = setup();
     const spy = jest.spyOn(d.api, 'claim').mockResolvedValue({ claimToken: 'c' });
-    expect(await d.claims().claimWish('L', 'W', 'Ana')).toEqual({ status: 'claimed', token: spy.mock.calls[0][2] });
+    expect(await d.claims().claimWish('L', 'W', 'Ana')).toEqual({
+      status: 'claimed',
+      token: spy.mock.calls[0][2],
+      saved: true,
+    });
     expect(d.secret('claim.W')).toBe(spy.mock.calls[0][2]);
+    expect(d.secret('pendingClaim.W')).toBeUndefined();
   });
 
   it('retries a lost claim with the token it saved before sending', async () => {
@@ -155,9 +160,51 @@ describe('claims', () => {
       .mockRejectedValueOnce(new d.ApiError('network', 0, 'x'))
       .mockImplementation(async (_list, _item, token) => ({ claimToken: token }));
     expect(await d.claims().claimWish('L', 'W', '')).toMatchObject({ status: 'failed' });
-    expect(d.secret('claim.W')).toEqual(expect.any(String));
+    expect(d.secret('pendingClaim.W')).toEqual(expect.any(String));
+    expect(d.secret('claim.W')).toBeUndefined();
     expect(await d.claims().claimWish('L', 'W', '')).toMatchObject({ status: 'claimed' });
     expect(spy.mock.calls[1][2]).toBe(spy.mock.calls[0][2]);
+  });
+
+  it('shows nothing as yours after a failed claim that someone else then takes', async () => {
+    const d = setup();
+    jest.spyOn(d.api, 'claim').mockRejectedValueOnce(new d.ApiError('network', 0, 'x'));
+    await d.claims().claimWish('L', 'W', '');
+    jest.spyOn(d.api, 'claim').mockRejectedValueOnce(new d.ApiError('conflict', 409, 'x'));
+    jest.spyOn(d.api, 'getList').mockResolvedValue({ list: listOf('L'), items: [], role: 'viewer' });
+    await d.claims().settleClaims('L', ['W']);
+    expect(await d.storage.claimToken('W')).toBeNull();
+    expect(d.secret('pendingClaim.W')).toBeUndefined();
+  });
+
+  it('settles a lost reply on reload: shown as yours, and undo works', async () => {
+    const d = setup();
+    const spy = jest
+      .spyOn(d.api, 'claim')
+      .mockRejectedValueOnce(new d.ApiError('network', 0, 'x'))
+      .mockImplementation(async (_list, _item, token) => ({ claimToken: token }));
+    await d.claims().claimWish('L', 'W', 'Ana');
+    await d.claims().settleClaims('L', ['W']);
+    const token = spy.mock.calls[0][2];
+    expect(spy.mock.calls[1]).toEqual(['L', 'W', token, 'Ana']);
+    expect(await d.storage.claimToken('W')).toBe(token);
+    expect(d.secret('pendingClaim.W')).toBeUndefined();
+    const unclaim = jest.spyOn(d.api, 'unclaim').mockResolvedValue(undefined);
+    expect(await d.claims().undoClaim('L', 'W', token)).toEqual({ status: 'undone' });
+    expect(unclaim).toHaveBeenCalledWith('L', 'W', token);
+  });
+
+  it('does not send a claim whose token cannot be saved, and says so in claim wording', async () => {
+    const d = setup();
+    d.fail.write = (key) => key.includes('pendingClaim.');
+    const spy = jest.spyOn(d.api, 'claim');
+    const result = await d.claims().claimWish('L', 'W', '');
+    expect(spy).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 'failed' });
+    const error = (result as { error: unknown }).error;
+    expect((error as Error).name).toBe('ClaimSaveError');
+    const { briefReason } = require('@/lib/api') as typeof import('@/lib/api');
+    expect(briefReason(error)).toBe('Your claim was not sent. Allow storage first.');
   });
 
   it.each([
