@@ -4,6 +4,8 @@ Status: release build installs and runs the flow: add a wish, create an occasion
 
 Paths below use the Windows layout this was verified on. Git Bash syntax unless noted.
 
+Never create folders or build copies directly under `C:\`. Build copies live under the Desktop: `$USERPROFILE/Desktop/wishslip-build/<name>` (one folder per device or branch).
+
 ## 1. Environment
 
 ```bash
@@ -13,17 +15,20 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$JAVA_HOME/bin:
 export MSYS_NO_PATHCONV=1   # Git Bash: stops /sdcard from being rewritten to C:/Program Files/Git/...
 ```
 
-Verified: `adb version` → `Android Debug Bridge version 1.0.41`; `emulator -list-avds` → `Pixel_7a_-_Orca`.
+Verified: `adb version` → `Android Debug Bridge version 1.0.41`. `emulator -list-avds` lists five devices: `Pixel_7a_1` to `Pixel_7a_5`.
 
-## 2. Start the emulator
+## 2. Start emulators
+
+Up to five run at once, so checks of different PRs can run in parallel. Device N gets console port `5552 + 2N` (Pixel_7a_1 is `emulator-5554`, Pixel_7a_5 is `emulator-5562`). Pass `-s <serial>` to every `adb` command and `--device <serial>` to `expo run:android` when more than one is running.
 
 ```bash
-emulator -avd Pixel_7a_-_Orca -no-snapshot-save -no-boot-anim > "$TEMP/emu.log" 2>&1 &
-adb wait-for-device
-until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 3; done
+N=1; PORT=$((5552 + 2*N)); SERIAL=emulator-$PORT
+emulator -avd Pixel_7a_$N -port $PORT -no-snapshot-save -no-boot-anim > "$TEMP/emu-$N.log" 2>&1 &
+adb -s $SERIAL wait-for-device
+until [ "$(adb -s $SERIAL shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 3; done
 ```
 
-Verified: `adb devices` → `emulator-5554 device`; `sys.boot_completed` → `1`. The emulator ABI is `x86_64`, Android 17.
+Verified on the earlier single device: `sys.boot_completed` → `1`, ABI `x86_64`, Android 17. One API (section 3) serves every emulator.
 
 ## 3. Start the API
 
@@ -59,14 +64,15 @@ npx tsc --noEmit  # Verified: exit 0
 
 Verified 2026-11-28: release APK builds (JS bundled, no Metro needed), installs on `emulator-5554`, and the app loads data from the API.
 
-1. **Copy, not subst.** Gradle resolves `subst` drives to the real spaced path and CMake breaks. Copy `app/` (excluding generated `android/`) to a short path, e.g. `C:\wb\app`.
+1. **Copy, not subst.** Gradle resolves `subst` drives to the real spaced path and CMake breaks. Copy `app/` (excluding generated `android/`) to a path without spaces under the Desktop, e.g. `$USERPROFILE/Desktop/wishslip-build/pr26/app`. Never under `C:\` directly. With CMake 3.31.6 and ninja 1.12.1 (next step) the extra path length is fine.
 2. **CMake 3.31.6 + ninja 1.12.1 in the SDK.** The bundled CMake 3.22.1 (ninja 1.10.2) fails on paths over 260 characters; ninja 1.12.1 is long-path aware. Install to `%LOCALAPPDATA%\Android\Sdk\cmake\3.31.6`: the Kitware CMake 3.31.6 Windows zip, with `ninja.exe` 1.12.1 from ninja-build copied into its `bin`. Leave `cmake\3.22.1` alone.
 3. **Pin CMake for AGP.** `~/.gradle/init.d/wishslip-cmake.gradle` sets `externalNativeBuild.cmake.version = '3.31.6'` on every project with `android`. Delete it to revert.
 4. **API URL, from `.env.local`.** Get the host LAN IP, don't hard-code it:
 
    ```bash
    LAN_IP=$(powershell -NoProfile -Command "(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias 'Wi-Fi').IPAddress" | tr -d '\r')
-   printf 'EXPO_PUBLIC_API_URL=http://%s:8787\n' "$LAN_IP" > /c/wb/app/.env.local
+   BUILD="$USERPROFILE/Desktop/wishslip-build/pr26"
+   printf 'EXPO_PUBLIC_API_URL=http://%s:8787\n' "$LAN_IP" > "$BUILD/app/.env.local"
    ```
 
    Metro/Expo bakes this at bundle time. A process env var beats `.env.local`, so do not set `EXPO_PUBLIC_API_URL` in the build shell. `.env*.local` is git-ignored.
@@ -74,8 +80,8 @@ Verified 2026-11-28: release APK builds (JS bundled, no Metro needed), installs 
 6. **Build and install** (run from the copy; Expo starts Metro afterward, stop it):
 
    ```bash
-   cd /c/wb/app
-   CI=1 npx expo run:android --device emulator-5554 --variant release
+   cd "$BUILD/app"
+   CI=1 npx expo run:android --device "$SERIAL" --variant release
    ```
 
    Release signs with the debug keystore (template default). Measured: first release build 6m 22s, rebuild after manifest edit 59s.
@@ -84,7 +90,7 @@ Verified 2026-11-28: release APK builds (JS bundled, no Metro needed), installs 
 Known, unresolved (release, verified):
 
 - After "Theme: Birthday" on New list, the app returned to home in one run. Not diagnosed.
-- Debug builds re-download the bundle in a loop (dev client, Metro watching `C:\wb\app`). Use release for verification to avoid it.
+- Debug builds re-download the bundle in a loop (dev client, Metro watching the build copy). Use release for verification to avoid it.
 
 Product findings (baseline flow):
 
@@ -139,7 +145,8 @@ adb shell cmd uimode night no
 ## 9. Cleanup
 
 ```bash
-adb emu kill           # stops the emulator (skip to leave it running)
+adb -s "$SERIAL" emu kill   # stops that emulator (skip to leave it running)
+rm -rf "$USERPROFILE/Desktop/wishslip-build/<name>"   # build copies are disposable
 # stop wrangler: kill the node process for `wrangler dev` on port 8787
 ```
 
