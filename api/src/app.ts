@@ -180,7 +180,8 @@ app.post('/api/lists/:id/items/:itemId/claim', async (c) => {
   const list = await liveList(c, now);
   const body = await validate.readBody(c.req.raw, true);
   const name = validate.optionalText(body.name, 'name', 40);
-  const claimToken = newToken();
+  // The client saves its token before sending, so a retry after a lost reply can reuse it.
+  const claimToken = validate.optionalToken(body.claimToken, 'claimToken') ?? newToken();
   await claimWish(c.env.DB, list, c.req.param('itemId'), await hashToken(claimToken), name, now);
   return c.json({ claimToken }, 201);
 });

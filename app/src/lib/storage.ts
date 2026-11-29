@@ -242,6 +242,14 @@ export function createStorage(
       }
     },
 
+    /** The claim token for a wish, saved before the claim is sent. A retry gets the same one back. */
+    async pendingClaimToken(itemId: string): Promise<string> {
+      const saved = await load(secrets, `claim.${itemId}`);
+      if (saved) return saved;
+      const token = base64url(randomBytes(32));
+      await persist(`claim.${itemId}`, token);
+      return token;
+    },
     claimToken: (itemId: string) => loadOrNull(secrets, `claim.${itemId}`),
     saveClaimToken: (itemId: string, token: string) => write(secrets, `claim.${itemId}`, token),
     removeClaimToken: (itemId: string) => write(secrets, `claim.${itemId}`, null),

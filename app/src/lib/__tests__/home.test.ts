@@ -143,13 +143,21 @@ describe('choosing a list for a shared link', () => {
 describe('claims', () => {
   it('stores the token of a claim', async () => {
     const d = setup();
-    jest.spyOn(d.api, 'claim').mockResolvedValue({ claimToken: 'c' });
-    expect(await d.claims().claimWish('L', 'W', 'Ana')).toEqual({
-      status: 'claimed',
-      token: 'c',
-      saved: true,
-    });
-    expect(d.secret('claim.W')).toBe('c');
+    const spy = jest.spyOn(d.api, 'claim').mockResolvedValue({ claimToken: 'c' });
+    expect(await d.claims().claimWish('L', 'W', 'Ana')).toEqual({ status: 'claimed', token: spy.mock.calls[0][2] });
+    expect(d.secret('claim.W')).toBe(spy.mock.calls[0][2]);
+  });
+
+  it('retries a lost claim with the token it saved before sending', async () => {
+    const d = setup();
+    const spy = jest
+      .spyOn(d.api, 'claim')
+      .mockRejectedValueOnce(new d.ApiError('network', 0, 'x'))
+      .mockImplementation(async (_list, _item, token) => ({ claimToken: token }));
+    expect(await d.claims().claimWish('L', 'W', '')).toMatchObject({ status: 'failed' });
+    expect(d.secret('claim.W')).toEqual(expect.any(String));
+    expect(await d.claims().claimWish('L', 'W', '')).toMatchObject({ status: 'claimed' });
+    expect(spy.mock.calls[1][2]).toBe(spy.mock.calls[0][2]);
   });
 
   it.each([
