@@ -3,7 +3,6 @@ import type { Href } from 'expo-router';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import type { StyleProp, ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -28,16 +27,14 @@ function useImage(value: string | null) {
 
 export function WishPicture({
   wish,
-  style,
 }: {
   wish: Pick<Item, 'title' | 'imageUrl' | 'siteIcon' | 'siteName'>;
-  style?: StyleProp<ViewStyle>;
 }) {
   const { colors } = useTheme();
   const picture = useImage(wish.imageUrl);
   const icon = useImage(wish.siteIcon);
   return (
-    <View style={[styles.picture, { backgroundColor: colors.card }, style]}>
+    <View style={[styles.picture, { backgroundColor: colors.card }]}>
       {picture.uri ? (
         <Image
           source={{ uri: picture.uri }}
@@ -121,10 +118,13 @@ export function WishCard({ wish, children }: Props) {
           onPressOut={() => dip(1)}
           style={styles.shop}
         >
-          <WishPicture wish={wish} style={styles.flush} />
+          <WishPicture wish={wish} />
         </Tap>
       ) : (
-        <WishPicture wish={wish} />
+        // Padding, not margin: a margin on the aspect-ratio box shrinks it and shifts it left on Android.
+        <View style={styles.inset}>
+          <WishPicture wish={wish} />
+        </View>
       )}
       <Animated.View style={[styles.slip, slipStyle]}>
         <Perforation />
@@ -168,10 +168,10 @@ export function WishGrid({ items, render }: { items: Item[]; render: (wish: Item
 const styles = StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', margin: -GRID_GAP / 2, alignItems: 'flex-start' },
   card: { borderRadius: 14, overflow: 'hidden' },
-  picture: { aspectRatio: 1, margin: 8 },
+  picture: { aspectRatio: 1 },
+  inset: { padding: 8 },
   // The same 8px frame, split so the focus ring fits inside the card's clipped edge.
   shop: { margin: 4, padding: 4, borderRadius: 10 },
-  flush: { margin: 0 },
   placeholder: {
     flex: 1,
     borderWidth: 1,
