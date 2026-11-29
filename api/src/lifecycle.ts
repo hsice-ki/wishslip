@@ -1,4 +1,4 @@
-import { newId } from './crypto';
+import { newId, sameHash } from './crypto';
 import { ApiError } from './errors';
 import { assignments, MAX_WISHES, type ItemRow, type ListChanges, type ListRow, type NewList, type Role } from './rows';
 import { findItem, findList } from './store';
@@ -213,7 +213,9 @@ export async function claimWish(
     .bind(tokenHash, name, itemId, list.id)
     .run();
   if (meta.changes) return;
-  await findItem(db, list.id, itemId);
+  const item = await findItem(db, list.id, itemId);
+  // Same token as the stored claim means this is a retry of it.
+  if (sameHash(tokenHash, item.claim_token_hash)) return;
   throw new ApiError('conflict', 'Someone is already getting this');
 }
 

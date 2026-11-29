@@ -238,10 +238,10 @@ export const api = {
       body: { itemIds },
       headers: bearer(editToken),
     }),
-  claim: (id: string, itemId: string, name?: string) =>
+  claim: (id: string, itemId: string, claimToken: string, name?: string) =>
     request<{ claimToken: string }>(`${itemPath(id, itemId)}/claim`, {
       method: 'POST',
-      body: name ? { name } : {},
+      body: name ? { claimToken, name } : { claimToken },
     }),
   unclaim: (id: string, itemId: string, claimToken: string) =>
     request<void>(`${itemPath(id, itemId)}/claim`, {

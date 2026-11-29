@@ -79,8 +79,7 @@ export function ViewerView({ data, setData, reload, say }: Props) {
       setMine((m) => ({ ...m, [wish.id]: result.token }));
       setClaim(wish.id, { taken: true, name: given || null });
       const hidden = forever ? 'Hidden from the owner.' : 'Hidden until the date.';
-      if (result.saved) say(`You're getting this. ${hidden}`);
-      else say("You're getting this. Undo only works now.", true);
+      say(`You're getting this. ${hidden}`);
     } else if (result.status === 'failed') {
       say(`Not saved. ${briefReason(result.error)}`, true);
     } else {

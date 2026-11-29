@@ -83,7 +83,7 @@ export async function reorderItems(db: D1Database, listId: string, itemIds: stri
   await db
     .prepare(
       `UPDATE items SET position = wanted.key FROM json_each(?1) AS wanted
-       WHERE items.id = wanted.value AND +items.list_id = ?2`,
+       WHERE items.id = wanted.value AND +items.list_id = ?2 AND items.position != wanted.key`,
     )
     .bind(JSON.stringify(itemIds), listId)
     .run();
