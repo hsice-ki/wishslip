@@ -265,7 +265,7 @@ function Banner({ text, children }: { text: string; children?: React.ReactNode }
   );
 }
 
-function StarButton({ wish, onPress }: { wish: Item; onPress: () => void }) {
+export function StarButton({ wish, onPress }: { wish: Item; onPress: () => void }) {
   const { colors } = useTheme();
   return (
     <Pressable
@@ -278,7 +278,7 @@ function StarButton({ wish, onPress }: { wish: Item; onPress: () => void }) {
     >
       {/* Outline sits over the fill so a pale accent still has a visible edge. */}
       <View aria-hidden>
-        <T style={[own.star, { color: wish.starred ? colors.accent : 'transparent' }]}>★</T>
+        <T style={[own.star, { color: colors.accent, opacity: wish.starred ? 1 : 0 }]}>★</T>
         <T style={[own.star, own.outline, { color: colors.mark }]}>☆</T>
       </View>
     </Pressable>
