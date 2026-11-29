@@ -3,7 +3,8 @@ import { parseUnfurl, type Unfurl } from './parse';
 
 const MAX_REDIRECTS = 3;
 const MAX_BYTES = 1_048_576;
-const PAGE_TIMEOUT_MS = 5_000;
+// Page 10s plus favicon 2s stays under the app's 15s abort, leaving time for D1.
+const PAGE_TIMEOUT_MS = 10_000;
 const ICON_TIMEOUT_MS = 2_000;
 const CACHE_TTL_MS = 86_400_000;
 const USER_AGENT = 'Mozilla/5.0 (compatible; WishslipBot/1.0)';
