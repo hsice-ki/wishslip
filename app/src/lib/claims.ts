@@ -47,7 +47,11 @@ export async function settleClaims(listId: string, takenIds: string[]): Promise<
     try {
       await api.claim(listId, wishId, pending.token, pending.name ?? undefined);
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'conflict') await storage.dropPendingClaim(wishId);
+      if (error instanceof ApiError && error.code === 'conflict') {
+        await storage.dropPendingClaim(wishId);
+        // A stored copy of the same token is not the claim either.
+        if ((await storage.claimToken(wishId)) === pending.token) await storage.removeClaimToken(wishId);
+      }
       continue;
     }
     await storage.promoteClaim(wishId, pending.token);

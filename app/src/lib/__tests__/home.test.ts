@@ -194,6 +194,33 @@ describe('claims', () => {
     expect(unclaim).toHaveBeenCalledWith('L', 'W', token);
   });
 
+  it('keeps the pending copy when the confirmed copy cannot be saved, so the next load settles it', async () => {
+    const d = setup();
+    const spy = jest.spyOn(d.api, 'claim').mockImplementation(async (_l, _i, token) => ({ claimToken: token }));
+    d.fail.write = (key) => key === 'wishslip.claim.W';
+    expect(await d.claims().claimWish('L', 'W', '')).toMatchObject({ status: 'claimed', saved: false });
+    const token = spy.mock.calls[0][2];
+    expect(d.secret('pendingClaim.W')).toEqual(expect.any(String));
+    d.fail.write = () => false;
+    await d.claims().settleClaims('L', ['W']);
+    expect(d.secret('claim.W')).toBe(token);
+    expect(d.secret('pendingClaim.W')).toBeUndefined();
+  });
+
+  it('drops a stored copy of a token the server now refuses, even with both keys present', async () => {
+    const d = setup();
+    jest.spyOn(d.api, 'claim').mockImplementation(async (_l, _i, token) => ({ claimToken: token }));
+    jest.spyOn(d.api, 'claim').mockRejectedValueOnce(new d.ApiError('network', 0, 'x'));
+    await d.claims().claimWish('L', 'W', '');
+    const token = d.secret('pendingClaim.W') && JSON.parse(d.secret('pendingClaim.W')!).token;
+    await d.storage.saveClaimToken('W', token);
+    jest.spyOn(d.api, 'claim').mockRejectedValueOnce(new d.ApiError('conflict', 409, 'x'));
+    jest.spyOn(d.api, 'getList').mockResolvedValue({ list: listOf('L'), items: [], role: 'viewer' });
+    await d.claims().settleClaims('L', ['W']);
+    expect(d.secret('claim.W')).toBeUndefined();
+    expect(d.secret('pendingClaim.W')).toBeUndefined();
+  });
+
   it('does not send a claim whose token cannot be saved, and says so in claim wording', async () => {
     const d = setup();
     d.fail.write = (key) => key.includes('pendingClaim.');

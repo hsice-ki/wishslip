@@ -274,10 +274,14 @@ export function createStorage(
     /** Null when there is none, or it cannot be read. */
     pendingClaim: (itemId: string) => readPendingClaim(itemId).catch(() => null),
     dropPendingClaim: (itemId: string) => write(secrets, `pendingClaim.${itemId}`, null),
-    /** Makes a confirmed claim this device's. False when the token only lives in memory. */
+    /**
+     * Makes a confirmed claim this device's. The pending copy goes only after the claim is saved,
+     * so a failed save leaves it to settle on the next load. False when the token only lives in memory.
+     */
     async promoteClaim(itemId: string, token: string): Promise<boolean> {
-      await write(secrets, `pendingClaim.${itemId}`, null);
-      return write(secrets, `claim.${itemId}`, token);
+      const saved = await write(secrets, `claim.${itemId}`, token);
+      if (saved) await write(secrets, `pendingClaim.${itemId}`, null);
+      return saved;
     },
     claimToken: (itemId: string) => loadOrNull(secrets, `claim.${itemId}`),
     saveClaimToken: (itemId: string, token: string) => write(secrets, `claim.${itemId}`, token),
