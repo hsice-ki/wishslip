@@ -29,8 +29,8 @@ export default function Layout() {
   const scheme = useScheme();
   const { ground, ink } = base[scheme];
   const statusBar = <StatusBar style={statusBarStyle(scheme)} />;
-  // Explicit, not auto, so the bar follows the app theme rather than the system.
-  const navigationBar = <NavigationBar style={scheme} />;
+  // Same value as the status bar: style names the button colour, not the background.
+  const navigationBar = <NavigationBar style={statusBarStyle(scheme)} />;
   if (Platform.OS !== 'web' && !apiOrigin()) {
     return (
       <>
