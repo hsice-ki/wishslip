@@ -18,7 +18,7 @@ import {
   unclaimWish,
 } from './lifecycle';
 import { injectPreview } from './preview';
-import { rateLimit } from './ratelimit';
+import { addressOf, chargeHour, rateLimit, REORDER_ROWS_PER_HOUR } from './ratelimit';
 import type { ListRow, Role } from './rows';
 import * as store from './store';
 import { unfurl } from './unfurl/fetch';
@@ -170,7 +170,11 @@ app.delete('/api/lists/:id/items/:itemId', async (c) => {
 app.put('/api/lists/:id/order', async (c) => {
   const now = new Date();
   const list = await ownedList(c, now);
-  await store.reorderItems(c.env.DB, list.id, validate.itemIds(await validate.readBody(c.req.raw)));
+  const ip = addressOf(c.req.raw);
+  const itemIds = validate.itemIds(await validate.readBody(c.req.raw));
+  await store.reorderItems(c.env.DB, list.id, itemIds, (cost) =>
+    chargeHour(c.env, 'order', ip, cost, REORDER_ROWS_PER_HOUR, now),
+  );
   await touchList(c.env.DB, list, now, true);
   return c.body(null, 204);
 });

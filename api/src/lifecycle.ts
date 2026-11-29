@@ -203,6 +203,9 @@ export async function claimWish(
   name: string | null,
   now: Date,
 ): Promise<void> {
+  // A retry with the stored token succeeds even after the list ended; a new claim never does.
+  const item = await findItem(db, list.id, itemId);
+  if (sameHash(tokenHash, item.claim_token_hash)) return;
   // A claim made after the date would be deleted with the list when its wishes move.
   if (isEnded(list, now)) throw new ApiError('conflict', 'This list has ended');
   const { meta } = await db
@@ -213,9 +216,8 @@ export async function claimWish(
     .bind(tokenHash, name, itemId, list.id)
     .run();
   if (meta.changes) return;
-  const item = await findItem(db, list.id, itemId);
-  // Same token as the stored claim means this is a retry of it.
-  if (sameHash(tokenHash, item.claim_token_hash)) return;
+  // A concurrent retry with the same token may have won the race.
+  if (sameHash(tokenHash, (await findItem(db, list.id, itemId)).claim_token_hash)) return;
   throw new ApiError('conflict', 'Someone is already getting this');
 }
 

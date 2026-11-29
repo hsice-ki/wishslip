@@ -10,7 +10,7 @@ Hono on Cloudflare Workers, D1 (SQLite). Base path `/api`. JSON in and out. The 
 | `X-Owner-Key: <ownerKey>` | Device owner key. Sent when creating lists and when moving wishes to the main wishlist. |
 | `X-Claim-Token: <claimToken>` | Undo a claim. |
 
-Tokens are 32 random bytes, base64url. Clients generate edit tokens themselves and save them on the device before sending (`editToken` on `POST /api/lists`, `mainEditToken` on move-to-main), so a lost response or failed storage never strands a list. Retrying a create with the same owner key and token is idempotent: the server returns `201` with the existing list when the token hash matches. If a client omits the token, the server generates one. Claims work the same way with `claimToken`: the client saves it before sending, and a retry with the same token returns `201` again. The server stores only SHA-256 hashes of edit tokens, owner keys, and claim tokens. IDs (`listId`, `itemId`) are 16 random bytes base64url (22 chars).
+Tokens are 32 random bytes, base64url. Clients generate edit tokens themselves and save them on the device before sending (`editToken` on `POST /api/lists`, `mainEditToken` on move-to-main), so a lost response or failed storage never strands a list. Retrying a create with the same owner key and token is idempotent: the server returns `201` with the existing list when the token hash matches. If a client omits the token, the server generates one. Claims work the same way with `claimToken`: the client saves it before sending, and a retry with the same token returns `201` again, even if the list has ended since. The server stores only SHA-256 hashes of edit tokens, owner keys, and claim tokens. IDs (`listId`, `itemId`) are 16 random bytes base64url (22 chars).
 
 ## Types
 
@@ -96,8 +96,8 @@ Hourly limits use fixed-window counters in D1 keyed by hashed IP (the Workers Ra
 - `POST /api/lists`: 20 per hour.
 - `POST /api/unfurl`: 60 per hour.
 - Claims: 30 per hour.
-- `PUT /api/lists/:id/order`: 20 per hour.
-- `POST`, `PATCH`, `DELETE` on `/api/lists/:id/items` and `/api/lists/:id/items/:itemId`: 120 per hour.
+- `PUT /api/lists/:id/order`: 4,000 rows per hour. A reorder costs the wishes it moves, plus 2 for the list row and the counter. One that does not fit returns `429` and writes nothing.
+- `POST`, `PATCH`, `DELETE` on `/api/lists/:id/items` and `/api/lists/:id/items/:itemId`: 300 per hour.
 - Everything else: 300 per minute.
 
 ## Scheduled job (daily cron)

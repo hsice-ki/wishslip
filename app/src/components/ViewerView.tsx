@@ -4,7 +4,7 @@ import { ListHeader } from './ListHeader';
 import { Button, Empty, Field, Sheet, T, TextLink } from './ui';
 import { WishCard, WishGrid } from './WishCard';
 import { briefReason } from '@/lib/api';
-import { claimWish, undoClaim } from '@/lib/claims';
+import { claimWish, settleClaims, undoClaim } from '@/lib/claims';
 import type { Say } from '@/lib/flash';
 import { storage } from '@/lib/storage';
 import type { Item, ListData } from '@/lib/types';
@@ -40,6 +40,10 @@ export function ViewerView({ data, setData, reload, say }: Props) {
       const isSaved = friends.some((f) => f.id === list.id);
       // Keeps the saved name current if the owner renamed the list.
       if (isSaved) await storage.saveFriend({ id: list.id, title: list.title });
+      await settleClaims(
+        list.id,
+        data.items.filter((w) => w.claim).map((w) => w.id),
+      );
       const tokens = await Promise.all(
         data.items.map(async (w) => [w.id, await storage.claimToken(w.id)] as const),
       );
@@ -79,7 +83,8 @@ export function ViewerView({ data, setData, reload, say }: Props) {
       setMine((m) => ({ ...m, [wish.id]: result.token }));
       setClaim(wish.id, { taken: true, name: given || null });
       const hidden = forever ? 'Hidden from the owner.' : 'Hidden until the date.';
-      say(`You're getting this. ${hidden}`);
+      if (result.saved) say(`You're getting this. ${hidden}`);
+      else say("You're getting this. Undo only works now.", true);
     } else if (result.status === 'failed') {
       say(`Not saved. ${briefReason(result.error)}`, true);
     } else {
