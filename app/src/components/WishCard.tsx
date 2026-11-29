@@ -54,8 +54,8 @@ export function WishPicture({
               source={{ uri: icon.uri }}
               onError={icon.onError}
               contentFit="contain"
-              alt={`${wish.siteName ?? 'Shop'} icon`}
-              accessibilityLabel={`${wish.siteName ?? 'Shop'} icon`}
+              alt=""
+              aria-hidden
               style={styles.icon}
             />
           ) : null}

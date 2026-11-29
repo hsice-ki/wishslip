@@ -4,6 +4,7 @@ import {
   HankenGrotesk_600SemiBold,
   useFonts,
 } from '@expo-google-fonts/hanken-grotesk';
+import { NavigationBar } from 'expo-navigation-bar';
 import { router, Stack } from 'expo-router';
 import { ShareIntentProvider, useShareIntentContext } from 'expo-share-intent';
 import { StatusBar } from 'expo-status-bar';
@@ -28,10 +29,13 @@ export default function Layout() {
   const scheme = useScheme();
   const { ground, ink } = base[scheme];
   const statusBar = <StatusBar style={statusBarStyle(scheme)} />;
+  // Explicit, not auto, so the bar follows the app theme rather than the system.
+  const navigationBar = <NavigationBar style={scheme} />;
   if (Platform.OS !== 'web' && !apiOrigin()) {
     return (
       <>
         {statusBar}
+        {navigationBar}
         <MissingServer ground={ground} ink={ink} />
       </>
     );
@@ -45,6 +49,7 @@ export default function Layout() {
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: ground } }} />
           <ShareTarget />
           {statusBar}
+          {navigationBar}
         </SafeAreaProvider>
       </GestureHandlerRootView>
     </ShareIntentProvider>
