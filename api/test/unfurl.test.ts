@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assertPublicUrl, BlockedUrl, isPublicAddress } from '../src/unfurl/guard';
+import { unfurl as unfurlPage } from '../src/unfurl/fetch';
 import { parseUnfurl } from '../src/unfurl/parse';
 import { call } from './helpers';
 
@@ -217,5 +218,58 @@ describe('POST /api/unfurl', () => {
       url.pathname === '/p' ? html(`${' '.repeat(1_048_576)}<title>too late</title>`) : undefined,
     );
     expect((await unfurl('https://five.example/p')).data.title).toBeNull();
+  });
+
+  describe('slow shops', () => {
+    // Answers the shop after `ms` of fake time, or stops when the request is aborted.
+    function slowShop(ms: number) {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.hostname === 'cloudflare-dns.com') {
+          return Response.json({ Answer: url.searchParams.get('type') === 'A' ? [{ type: 1, data: '93.184.216.34' }] : [] });
+        }
+        if (url.pathname === '/favicon.ico') return icon();
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(resolve, ms);
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(init.signal!.reason);
+          });
+        });
+        return html('<title>Slow</title>');
+      });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      // Fake timers do not drive AbortSignal.timeout, so the deadline uses the same fake clock.
+      vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+        const controller = new AbortController();
+        setTimeout(() => controller.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+        return controller.signal;
+      });
+    });
+
+    afterEach(() => vi.useRealTimers());
+
+    // The unfurl module alone: the Worker test pool does not run fake timers.
+    const noCache = { prepare: () => ({ bind: () => ({ first: async () => null, run: async () => ({}) }) }) } as unknown as D1Database;
+
+    it('waits 7s for a shop slower than the old 5s deadline', async () => {
+      slowShop(7_000);
+      const pending = unfurlPage(noCache, new URL('https://slow.example/p'), new Date());
+      await vi.advanceTimersByTimeAsync(8_000);
+      expect((await pending).title).toBe('Slow');
+    });
+
+    it('gives up on an 11s shop with nulls and the favicon within 12s', async () => {
+      slowShop(11_000);
+      const started = Date.now();
+      const settled = unfurlPage(noCache, new URL('https://stuck.example/p'), new Date()).then((page) => ({ page, at: Date.now() }));
+      await vi.advanceTimersByTimeAsync(15_000);
+      const { page, at } = await settled;
+      expect(page).toMatchObject({ title: null, siteIcon: 'https://stuck.example/favicon.ico' });
+      expect(at - started).toBeLessThanOrEqual(12_000);
+    });
   });
 });

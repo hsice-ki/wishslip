@@ -1,6 +1,6 @@
 # Android emulator testing
 
-Status: release build installs and runs the flow: add a wish, create an occasion list, settings, dark mode, label check (section 6b). One unexplained return-to-home seen once (see Verified flow).
+Status: release build installs and runs the flow: add a wish, create an occasion list, settings, dark mode, label check (section 6b). The return-to-home reported in issue #95 was a false reading from the old foreground check; the app was on screen. One Title-tap return is still unexplained (see Verified flow).
 
 Paths below use the Windows layout this was verified on. Git Bash syntax unless noted.
 
@@ -85,11 +85,11 @@ Verified 2026-11-28: release APK builds (JS bundled, no Metro needed), installs 
    ```
 
    Release signs with the debug keystore (template default). Measured: first release build 6m 22s, rebuild after manifest edit 59s.
-7. Launch: `adb shell am start -n app.wishslip/.MainActivity`. Check the foreground activity with `adb shell dumpsys activity top | grep ACTIVITY`; if it shows `NexusLauncherActivity`, the app is in the background and taps go to the launcher.
+7. Launch: `adb shell am start -n app.wishslip/.MainActivity`. Check the foreground activity with `adb shell dumpsys activity activities | grep topResumedActivity`; if it shows `NexusLauncherActivity`, the app is in the background and taps go to the launcher.
 
 Known, unresolved (release, verified):
 
-- After "Theme: Birthday" on New list, the app returned to home in one run. Not diagnosed.
+- After "Theme: Birthday" on New list, one run was reported at home. Issue #95 (the same kind of report, after Create list) was a false reading from the old check; the app was on screen.
 - Debug builds re-download the bundle in a loop (dev client, Metro watching the build copy). Use release for verification to avoid it.
 
 Product findings (baseline flow):
