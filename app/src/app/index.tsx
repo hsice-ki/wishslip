@@ -1,5 +1,5 @@
 import type { Href } from 'expo-router';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 
 import { ThemeMark } from '@/components/ThemeMark';
 import { useTheme } from '@/components/theming';
@@ -14,6 +14,7 @@ import {
   styles,
   T,
   Tap,
+  TextLink,
 } from '@/components/ui';
 import { ApiError, errorMessage, isGone, isRefused } from '@/lib/api';
 import { groupFailures, loadHome, needsOwnRow } from '@/lib/home';
@@ -131,7 +132,14 @@ function HomeBody() {
       <View style={styles.section}>
         <T variant="heading">Friends&apos; lists</T>
         {data.friends.length === 0 ? (
-          <Empty text="Open a friend's share link and press Save list to keep it here." />
+          // A phone opens a share link in the browser, so point to the paste field instead.
+          Platform.OS === 'web' ? (
+            <Empty text="Open a friend's share link and press Save list to keep it here." />
+          ) : (
+            <Empty text="Paste a friend's share link in Settings, or share it to Wishslip.">
+              <TextLink label="Open Settings" href="/settings" />
+            </Empty>
+          )
         ) : (
           data.friends.map((friend: SavedList) => (
             <Row

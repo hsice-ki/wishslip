@@ -1,4 +1,5 @@
-import { findUrl, isEditLink, parseEditLink, tokenFromUrl } from './wishes';
+import { webOrigin } from './links';
+import { findUrl, isEditLink, parseEditLink, parseShareLink, tokenFromUrl } from './wishes';
 
 // Handed over in memory, so a token typed or shared inside the app never enters an address.
 const offered = new Map<string, string>();
@@ -15,6 +16,9 @@ type Shared = { webUrl?: string | null; text?: string | null; meta?: { title?: s
 export function shareRoute(shared: Shared) {
   const edit = parseEditLink(shared.text ?? '') ?? parseEditLink(shared.webUrl ?? '');
   if (edit) return editRoute(edit);
+  const id =
+    parseShareLink(shared.text ?? '', webOrigin()) ?? parseShareLink(shared.webUrl ?? '', webOrigin());
+  if (id) return { pathname: '/l/[id]' as const, params: { id } };
   const found = findUrl(shared.webUrl ?? shared.text ?? '');
   // An edit link too damaged to open is dropped rather than offered as a wish.
   const secret = [shared.webUrl, shared.text].some((v) => v && isEditLink(v));
