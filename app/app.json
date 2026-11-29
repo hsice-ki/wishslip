@@ -27,6 +27,10 @@
       ],
       "expo-secure-store",
       [
+        "expo-navigation-bar",
+        { "enforceContrast": false }
+      ],
+      [
         "expo-share-intent",
         {
           "iosActivationRules": {
