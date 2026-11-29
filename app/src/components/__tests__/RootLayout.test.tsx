@@ -37,6 +37,10 @@ async function navigationBarStyle(scheme: Scheme) {
   return jest.mocked(NavigationBar).mock.calls.map(([props]) => props.style);
 }
 
-test.each<Scheme>(['light', 'dark'])('the Android navigation bar follows the %s theme', async (scheme) => {
-  expect(await navigationBarStyle(scheme)).toEqual([scheme]);
+// Style names the button colour, so a dark ground takes light buttons.
+test.each<[Scheme, string]>([
+  ['light', 'dark'],
+  ['dark', 'light'],
+])('a %s theme gives the navigation bar style %s', async (scheme, style) => {
+  expect(await navigationBarStyle(scheme)).toEqual([style]);
 });
