@@ -18,7 +18,7 @@ import {
   unclaimWish,
 } from './lifecycle';
 import { injectPreview } from './preview';
-import { rateLimit } from './ratelimit';
+import { addressOf, chargeHour, rateLimit, REORDER_ROWS_PER_HOUR } from './ratelimit';
 import type { ListRow, Role } from './rows';
 import * as store from './store';
 import { unfurl } from './unfurl/fetch';
@@ -170,7 +170,11 @@ app.delete('/api/lists/:id/items/:itemId', async (c) => {
 app.put('/api/lists/:id/order', async (c) => {
   const now = new Date();
   const list = await ownedList(c, now);
-  await store.reorderItems(c.env.DB, list.id, validate.itemIds(await validate.readBody(c.req.raw)));
+  const ip = addressOf(c.req.raw);
+  const itemIds = validate.itemIds(await validate.readBody(c.req.raw));
+  await store.reorderItems(c.env.DB, list.id, itemIds, (cost) =>
+    chargeHour(c.env, 'order', ip, cost, REORDER_ROWS_PER_HOUR, now),
+  );
   await touchList(c.env.DB, list, now, true);
   return c.body(null, 204);
 });
@@ -180,7 +184,8 @@ app.post('/api/lists/:id/items/:itemId/claim', async (c) => {
   const list = await liveList(c, now);
   const body = await validate.readBody(c.req.raw, true);
   const name = validate.optionalText(body.name, 'name', 40);
-  const claimToken = newToken();
+  // The client saves its token before sending, so a retry after a lost reply can reuse it.
+  const claimToken = validate.optionalToken(body.claimToken, 'claimToken') ?? newToken();
   await claimWish(c.env.DB, list, c.req.param('itemId'), await hashToken(claimToken), name, now);
   return c.json({ claimToken }, 201);
 });

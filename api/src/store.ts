@@ -73,17 +73,26 @@ export async function deleteItem(db: D1Database, listId: string, itemId: string)
   if (!meta.changes) throw noItem();
 }
 
-export async function reorderItems(db: D1Database, listId: string, itemIds: string[]) {
-  const current = new Set((await listItems(db, listId)).map((item) => item.id));
+export async function reorderItems(
+  db: D1Database,
+  listId: string,
+  itemIds: string[],
+  charge: (cost: number) => Promise<boolean>,
+) {
+  const current = new Map((await listItems(db, listId)).map((item) => [item.id, item.position]));
   const requested = new Set(itemIds);
   const fullSet =
     requested.size === itemIds.length && requested.size === current.size && itemIds.every((id) => current.has(id));
   if (!fullSet) throw new ApiError('bad_request', 'itemIds must list every wish exactly once');
+  const changed = itemIds.filter((id, index) => current.get(id) !== index).length;
+  // The cost is the rows this call writes: moved wishes, the list row and the rate-limit counter.
+  if (!(await charge(changed + 2))) throw new ApiError('rate_limited', 'Too many requests, try again later');
+  if (changed === 0) return;
   // The unary plus keeps SQLite off the list index, so each id is one primary key lookup.
   await db
     .prepare(
       `UPDATE items SET position = wanted.key FROM json_each(?1) AS wanted
-       WHERE items.id = wanted.value AND +items.list_id = ?2`,
+       WHERE items.id = wanted.value AND +items.list_id = ?2 AND items.position != wanted.key`,
     )
     .bind(JSON.stringify(itemIds), listId)
     .run();

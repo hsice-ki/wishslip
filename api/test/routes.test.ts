@@ -494,8 +494,48 @@ describe('wish limits', () => {
         };
       },
     } as unknown as D1Database;
-    await reorderItems(metered, list.id, ids);
+    await reorderItems(metered, list.id, ids, async () => true);
     expect(rowsRead).toBeLessThan(3_000);
+  });
+
+  it('charges a reorder by the wishes it moves and refuses past 4,000 an hour, writing nothing', async () => {
+    const list = await makeList();
+    await fill(list.id, 500, `${list.id}-`);
+    const forward = Array.from({ length: 500 }, (_, i) => `${list.id}-${i}`);
+    const backward = [...forward].reverse();
+    const headers = { 'cf-connecting-ip': '203.0.113.16' };
+    const reorder = (itemIds: string[]) =>
+      call(`/api/lists/${list.id}/order`, { method: 'PUT', token: list.token, body: { itemIds }, headers });
+    // A full reverse moves 500 wishes and costs 502, so seven fit in 4,000 and the eighth does not.
+    for (let i = 0; i < 7; i++) expect((await reorder(i % 2 ? forward : backward)).status).toBe(204);
+    expect((await reorder(forward)).status).toBe(429);
+    expect((await call(`/api/lists/${list.id}`)).data.items.map((i: { id: string }) => i.id)).toEqual(backward);
+  });
+
+  it('writes only the wishes whose position changes', async () => {
+    const list = await makeList();
+    await fill(list.id, 3, `${list.id}-`);
+    let changed = 0;
+    const metered = {
+      prepare: (sql: string) => {
+        const statement = env.DB.prepare(sql);
+        return {
+          bind: (...values: unknown[]) => {
+            const bound = statement.bind(...values);
+            return {
+              all: () => bound.all(),
+              run: async () => {
+                const result = await bound.run();
+                changed += result.meta.changes;
+                return result;
+              },
+            };
+          },
+        };
+      },
+    } as unknown as D1Database;
+    await reorderItems(metered, list.id, [2, 1, 0].map((i) => `${list.id}-${i}`), async () => true);
+    expect(changed).toBe(2);
   });
 
   it('moves what fits to a full main list, reports the rest and keeps the occasion list', async () => {
@@ -620,6 +660,33 @@ describe('claims', () => {
     const result = await call(`/api/lists/${list.id}/items/${item}/claim`, { method: 'POST' });
     expect(result.status).toBe(201);
   });
+
+  it('answers a retry with the stored token after the list ends, and still refuses new claims', async () => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    const other = await makeItem(list);
+    const claimToken = newToken();
+    const path = `/api/lists/${list.id}/items/${item}/claim`;
+    expect((await call(path, { method: 'POST', body: { claimToken } })).status).toBe(201);
+    await setEventDate(list.id, daysFromNow(-2));
+    expect((await call(path, { method: 'POST', body: { claimToken } })).status).toBe(201);
+    const fresh = await call(`/api/lists/${list.id}/items/${other}/claim`, { method: 'POST', body: { claimToken: newToken() } });
+    expect(fresh.status).toBe(409);
+    expect(fresh.data.error.message).toBe('This list has ended');
+  });
+
+  it('answers a retry of a lost claim with the same token, but a different claimer gets 409', async () => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    const path = `/api/lists/${list.id}/items/${item}/claim`;
+    const claimToken = newToken();
+    const first = await call(path, { method: 'POST', body: { name: 'Sam', claimToken } });
+    const retry = await call(path, { method: 'POST', body: { name: 'Sam', claimToken } });
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(201);
+    expect(retry.data.claimToken).toBe(claimToken);
+    expect((await call(path, { method: 'POST', body: { claimToken: newToken() } })).status).toBe(409);
+  });
 });
 
 describe('ending', () => {
@@ -707,6 +774,14 @@ describe('rate limits', () => {
       });
     for (let i = 0; i < 30; i++) expect((await attempt()).status).not.toBe(429);
     expect((await attempt()).status).toBe(429);
+  });
+
+  it('allows 300 item writes per hour per address', async () => {
+    const list = await makeList();
+    const headers = { 'cf-connecting-ip': '203.0.113.14' };
+    const write = () => call(`/api/lists/${list.id}/items`, { method: 'POST', token: list.token, body: { title: 'x' }, headers });
+    for (let i = 0; i < 300; i++) expect((await write()).status).toBe(201);
+    expect((await write()).status).toBe(429);
   });
 
   it('limits other requests to 300 a minute', async () => {

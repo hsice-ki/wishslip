@@ -128,6 +128,7 @@ export function briefReason(error: unknown): string {
     if (error.code === 'bad_request') return 'Check the details.';
   }
   if (error instanceof Error && error.name === 'EditSaveError') return 'Allow storage first.';
+  if (error instanceof Error && error.name === 'ClaimSaveError') return 'Your claim was not sent. Allow storage first.';
   if (error instanceof Error && error.name === 'EditKeyError') return 'Edit key unreadable.';
   return 'Try again.';
 }
@@ -238,10 +239,10 @@ export const api = {
       body: { itemIds },
       headers: bearer(editToken),
     }),
-  claim: (id: string, itemId: string, name?: string) =>
+  claim: (id: string, itemId: string, claimToken: string, name?: string) =>
     request<{ claimToken: string }>(`${itemPath(id, itemId)}/claim`, {
       method: 'POST',
-      body: name ? { name } : {},
+      body: name ? { claimToken, name } : { claimToken },
     }),
   unclaim: (id: string, itemId: string, claimToken: string) =>
     request<void>(`${itemPath(id, itemId)}/claim`, {
