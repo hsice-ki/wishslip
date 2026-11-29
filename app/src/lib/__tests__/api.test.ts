@@ -43,8 +43,8 @@ const cases: Case[] = [
   ['updateItem', () => api.updateItem('L', 'I', 'tok', { starred: true }), 'PATCH', '/lists/L/items/I', { Authorization: 'Bearer tok' }, { starred: true }],
   ['deleteItem', () => api.deleteItem('L', 'I', 'tok'), 'DELETE', '/lists/L/items/I', { Authorization: 'Bearer tok' }],
   ['reorder', () => api.reorder('L', 'tok', ['b', 'a']), 'PUT', '/lists/L/order', { Authorization: 'Bearer tok' }, { itemIds: ['b', 'a'] }],
-  ['claim without a name', () => api.claim('L', 'I'), 'POST', '/lists/L/items/I/claim', {}, {}],
-  ['claim with a name', () => api.claim('L', 'I', 'Sam'), 'POST', '/lists/L/items/I/claim', {}, { name: 'Sam' }],
+  ['claim without a name', () => api.claim('L', 'I', 'ct'), 'POST', '/lists/L/items/I/claim', {}, { claimToken: 'ct' }],
+  ['claim with a name', () => api.claim('L', 'I', 'ct', 'Sam'), 'POST', '/lists/L/items/I/claim', {}, { claimToken: 'ct', name: 'Sam' }],
   ['unclaim', () => api.unclaim('L', 'I', 'ct'), 'DELETE', '/lists/L/items/I/claim', { 'X-Claim-Token': 'ct' }],
   ['unfurl', () => api.unfurl('https://shop.test/x'), 'POST', '/unfurl', {}, { url: 'https://shop.test/x' }],
 ];

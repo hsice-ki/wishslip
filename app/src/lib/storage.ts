@@ -31,6 +31,14 @@ export class EditSaveError extends Error {
   }
 }
 
+/** Thrown before a claim is sent, because a claim whose token is not saved cannot be retried or undone. */
+export class ClaimSaveError extends Error {
+  constructor() {
+    super('Your claim was not sent. Allow storage for Wishslip, then try again.');
+    this.name = 'ClaimSaveError';
+  }
+}
+
 const PREFIX = 'wishslip.';
 
 const webBackend: Backend = {
@@ -106,10 +114,10 @@ export function createStorage(
   }
 
   /** For keys that must be on the device before they are sent anywhere. */
-  async function persist(key: string, value: string): Promise<void> {
+  async function persist(key: string, value: string, fail: () => Error = () => new EditSaveError()): Promise<void> {
     if (await write(secrets, key, value)) return;
     unsaved.delete(key);
-    throw new EditSaveError();
+    throw fail();
   }
 
   /** Null means the stored index is damaged. */
@@ -150,6 +158,18 @@ export function createStorage(
     const key = base64url(randomBytes(32));
     await persist('ownerKey', key);
     return key;
+  }
+
+  type PendingClaim = { token: string; name: string | null };
+  // Throws when the secret cannot be read, so a caller never overwrites a token it could not see.
+  async function readPendingClaim(itemId: string): Promise<PendingClaim | null> {
+    const text = await load(secrets, `pendingClaim.${itemId}`);
+    try {
+      const parsed = JSON.parse(text ?? 'null');
+      return typeof parsed?.token === 'string' ? parsed : null;
+    } catch {
+      return null;
+    }
   }
 
   type Pending = { for: string; token: string };
@@ -242,6 +262,27 @@ export function createStorage(
       }
     },
 
+    /**
+     * A claim the server may not have confirmed, saved before it is sent. A retry keeps the token
+     * and takes the new name. Throws ClaimSaveError when it cannot be saved.
+     */
+    async savePendingClaim(itemId: string, name: string): Promise<string> {
+      const token = (await readPendingClaim(itemId))?.token ?? base64url(randomBytes(32));
+      await persist(`pendingClaim.${itemId}`, JSON.stringify({ token, name: name || null }), () => new ClaimSaveError());
+      return token;
+    },
+    /** Null when there is none, or it cannot be read. */
+    pendingClaim: (itemId: string) => readPendingClaim(itemId).catch(() => null),
+    dropPendingClaim: (itemId: string) => write(secrets, `pendingClaim.${itemId}`, null),
+    /**
+     * Makes a confirmed claim this device's. The pending copy goes only after the claim is saved,
+     * so a failed save leaves it to settle on the next load. False when the token only lives in memory.
+     */
+    async promoteClaim(itemId: string, token: string): Promise<boolean> {
+      const saved = await write(secrets, `claim.${itemId}`, token);
+      if (saved) await write(secrets, `pendingClaim.${itemId}`, null);
+      return saved;
+    },
     claimToken: (itemId: string) => loadOrNull(secrets, `claim.${itemId}`),
     saveClaimToken: (itemId: string, token: string) => write(secrets, `claim.${itemId}`, token),
     removeClaimToken: (itemId: string) => write(secrets, `claim.${itemId}`, null),
