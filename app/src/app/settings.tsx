@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { type Href, router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
@@ -22,13 +22,13 @@ import {
 } from '@/components/ui';
 import { api, errorMessage } from '@/lib/api';
 import type { Say } from '@/lib/flash';
-import { copy, editLink } from '@/lib/links';
+import { copy, editLink, webOrigin } from '@/lib/links';
 import { editRoute } from '@/lib/share';
 import { EditKeyError, storage } from '@/lib/storage';
 import { extraThemeOptions, themeNames } from '@/lib/theme';
 import type { Theme } from '@/lib/types';
 import { useLoad } from '@/lib/useLoad';
-import { parseEditLink } from '@/lib/wishes';
+import { parseEditLink, parseShareLink } from '@/lib/wishes';
 
 export default function Settings() {
   const { say, toast } = useToast();
@@ -38,6 +38,7 @@ export default function Settings() {
       <Name say={say} />
       <Themes say={say} />
       <OpenEditLink />
+      <OpenShareLink />
       <EditLinks say={say} />
       <View>
         <TextLink label="Privacy Policy" href="/legal/privacy" />
@@ -139,27 +140,36 @@ function Themes({ say }: { say: Say }) {
 }
 
 /** Works without universal links: copy the link anywhere, paste it here. */
-function OpenEditLink() {
+function PasteLink({
+  heading,
+  label,
+  hint,
+  error,
+  toRoute,
+}: {
+  heading: string;
+  label: string;
+  hint: string;
+  error: string;
+  toRoute: (text: string) => Href | null;
+}) {
   const [text, setText] = useState('');
   const [message, setMessage] = useState<string | null>(null);
 
   function open() {
-    const link = parseEditLink(text);
-    if (!link) {
-      return setMessage('Paste the whole edit link. It contains /e/ and a secret part after #.');
-    }
+    const route = toRoute(text);
+    if (!route) return setMessage(error);
     setText('');
     setMessage(null);
-    // The edit link screen asks before anything is added to this device.
-    router.push(editRoute(link));
+    router.push(route);
   }
 
   return (
     <View style={styles.section}>
-      <T variant="heading">Open an edit link</T>
+      <T variant="heading">{heading}</T>
       <Field
-        label="Edit link"
-        hint="Paste a link from another device to edit that list here."
+        label={label}
+        hint={hint}
         value={text}
         onChangeText={setText}
         onSubmitEditing={open}
@@ -168,9 +178,40 @@ function OpenEditLink() {
         autoComplete="off"
         inputMode="url"
       />
-      <Button label="Open edit link" disabled={!text.trim()} onPress={open} />
+      <Button label={`Open ${label.toLowerCase()}`} disabled={!text.trim()} onPress={open} />
       <Notice text={message} />
     </View>
+  );
+}
+
+function OpenEditLink() {
+  return (
+    <PasteLink
+      heading="Open an edit link"
+      label="Edit link"
+      hint="Paste a link from another device to edit that list here."
+      error="Paste the whole edit link. It contains /e/ and a secret part after #."
+      // The edit link screen asks before anything is added to this device.
+      toRoute={(text) => {
+        const link = parseEditLink(text);
+        return link ? editRoute(link) : null;
+      }}
+    />
+  );
+}
+
+function OpenShareLink() {
+  return (
+    <PasteLink
+      heading="Open a friend's list"
+      label="Share link"
+      hint="Paste a friend's share link, then press Save list to keep it here."
+      error="Paste the whole share link. It contains /l/ and the list's id."
+      toRoute={(text) => {
+        const id = parseShareLink(text, webOrigin());
+        return id ? { pathname: '/l/[id]', params: { id } } : null;
+      }}
+    />
   );
 }
 
