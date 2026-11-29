@@ -81,7 +81,7 @@ Wish URLs pointing at this app's own `/e/` path are rejected with `400`, so an e
 
 ## Unfurl rules
 
-- Only `http:`/`https:` URLs. Resolve and refuse private, loopback, link-local, and metadata IP ranges (SSRF guard). Max 3 redirects, 5s timeout, read at most 1 MB of HTML.
+- Only `http:`/`https:` URLs. Resolve and refuse private, loopback, link-local, and metadata IP ranges (SSRF guard). Max 3 redirects, 10s timeout for the page (favicon adds at most 2s more), read at most 1 MB of HTML.
 - Read `og:title`, `og:image`, `og:site_name`, `product:price:amount` + `product:price:currency`, `og:price:*`, JSON-LD `Product.offers.price/priceCurrency`, then `<title>` and `<link rel=icon>` as fallbacks.
 - Cache results in D1 for 24h keyed by normalised URL.
 
