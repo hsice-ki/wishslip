@@ -11,7 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { useTheme } from './theming';
-import { T, Tap } from './ui';
+import { hoverable, T, Tap } from './ui';
 import type { Item } from '@/lib/types';
 import { toHttpUrl } from '@/lib/wishes';
 
@@ -85,9 +85,16 @@ type Props = {
   wish: Item;
   /** Buttons under the details. */
   children?: ReactNode;
+  /** Makes the whole card one button, in place of the shop link on its picture. */
+  onOpen?: () => void;
+  openLabel?: string;
+  /** Laid over the picture's top right corner. */
+  corner?: ReactNode;
+  /** Viewer cards say which wishes the owner starred, and fade the taken ones. */
+  forViewer?: boolean;
 };
 
-export function WishCard({ wish, children }: Props) {
+export function WishCard({ wish, children, onOpen, openLabel, corner, forViewer }: Props) {
   const { colors } = useTheme();
   const reduced = useReducedMotion();
   const scale = useSharedValue(1);
@@ -105,30 +112,38 @@ export function WishCard({ wish, children }: Props) {
     if (!reduced) scale.value = withTiming(to, { duration: 120 });
   };
   // Only an http(s) address becomes a link.
-  const url = wish.url ? toHttpUrl(wish.url) : null;
+  const url = !onOpen && wish.url ? toHttpUrl(wish.url) : null;
+  const press = { onPressIn: () => dip(0.98), onPressOut: () => dip(1) };
 
-  return (
-    <Animated.View style={[styles.card, { backgroundColor: colors.card }, cardStyle]}>
+  const picture = (
+    <View style={forViewer && taken ? styles.faded : undefined}>
+      <WishPicture wish={wish} />
+    </View>
+  );
+  const body = (
+    <>
       {url ? (
         <Tap
           accessibilityRole="link"
           accessibilityLabel={`Open ${wish.title} in the shop`}
           href={url as Href}
-          onPressIn={() => dip(0.98)}
-          onPressOut={() => dip(1)}
+          {...press}
           style={styles.shop}
         >
-          <WishPicture wish={wish} />
+          {picture}
         </Tap>
       ) : (
         // Padding, not margin: a margin on the aspect-ratio box shrinks it and shifts it left on Android.
-        <View style={styles.inset}>
-          <WishPicture wish={wish} />
-        </View>
+        <View style={styles.inset}>{picture}</View>
       )}
       <Animated.View style={[styles.slip, slipStyle]}>
         <Perforation />
         <View style={styles.details}>
+          {forViewer && wish.starred ? (
+            <T variant="small" style={{ color: colors.mark }}>
+              ★ Most wanted
+            </T>
+          ) : null}
           <T variant="wish" numberOfLines={3}>
             {wish.title}
           </T>
@@ -138,7 +153,7 @@ export function WishCard({ wish, children }: Props) {
             </T>
           ) : null}
           {wish.note ? (
-            <T variant="small" muted>
+            <T variant="small" muted numberOfLines={onOpen ? 2 : undefined}>
               {wish.note}
             </T>
           ) : null}
@@ -148,6 +163,28 @@ export function WishCard({ wish, children }: Props) {
         </View>
         {children}
       </Animated.View>
+    </>
+  );
+
+  return (
+    <Animated.View style={[styles.card, { backgroundColor: colors.card }, cardStyle]}>
+      {onOpen ? (
+        <Tap
+          accessibilityRole="button"
+          accessibilityLabel={openLabel ?? wish.title}
+          onPress={onOpen}
+          {...press}
+          {...hoverable}
+          style={styles.whole}
+        >
+          {body}
+        </Tap>
+      ) : (
+        body
+      )}
+      {corner ? (
+        <View style={[styles.corner, { backgroundColor: colors.card }]}>{corner}</View>
+      ) : null}
     </Animated.View>
   );
 }
@@ -182,6 +219,9 @@ const styles = StyleSheet.create({
   },
   icon: { width: 40, height: 40 },
   slip: { paddingBottom: 4 },
+  whole: { borderRadius: 14 },
+  corner: { position: 'absolute', top: 12, right: 12, borderRadius: 22 },
+  faded: { opacity: 0.35 },
   perforation: { height: 16, justifyContent: 'center' },
   dashes: { flexDirection: 'row', overflow: 'hidden', marginHorizontal: 12, gap: 4 },
   dash: { width: 5, height: 1 },

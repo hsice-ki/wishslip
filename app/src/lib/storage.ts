@@ -295,6 +295,10 @@ export function createStorage(
     saveFriend: (entry: SavedList) => upsert('friends', entry),
     removeFriend: (listId: string) => drop('friends', listId),
 
+    /** Whether a list was ever shared from this device, so first-time advice is given once. */
+    sharedBefore: async () => !!(await loadOrNull(plain, 'shared')),
+    markShared: () => write(plain, 'shared', '1'),
+
     firstName: async () => (await loadOrNull(plain, 'firstName')) ?? '',
     setFirstName: (name: string) => write(plain, 'firstName', name.trim().slice(0, 40) || null),
 

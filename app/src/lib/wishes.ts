@@ -174,3 +174,9 @@ export function tokenFromUrl(url: string): string | null {
   const token = url.split('#')[1] ?? '';
   return /^[A-Za-z0-9_-]{16,}$/.test(token) ? token : null;
 }
+
+/** What a friend is told before claiming. Claims on a list without a date never reach the owner. */
+export function viewerIntro({ kind, eventDate, ownerName }: Pick<List, 'kind' | 'eventDate' | 'ownerName'>) {
+  const until = kind === 'main' || !eventDate ? '' : ' until the date has passed';
+  return `Pick a gift. ${ownerName || 'The owner'} will not see who is getting what${until}.`;
+}

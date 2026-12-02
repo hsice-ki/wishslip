@@ -1,5 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useAnimatedRef } from 'react-native-reanimated';
 import type Animated from 'react-native-reanimated';
 
@@ -47,11 +48,12 @@ function ListScreen({ id }: { id: string }) {
         : 'The list did not load';
   const heading = !failed ? data.list.title : loading ? 'Loading list' : errorTitle;
 
-  return (
+  const screen = (page: ReactNode, bar?: ReactNode) => (
     <Screen
       theme={data?.list.theme}
       documentTitle={`${heading} · Wishslip`}
       scrollRef={scrollRef}
+      bar={bar}
       toast={
         <>
           <Toast note={failed ? null : note} onDismiss={() => say(null)} />
@@ -65,45 +67,54 @@ function ListScreen({ id }: { id: string }) {
         </>
       }
     >
-      {failed ? (
-        loading ? (
-          <Loading page label="Loading list" />
-        ) : (
-          <ErrorState
-            page
-            title={errorTitle}
-            message={
-              gone
-                ? 'It was deleted or has expired. Check the link with the person who sent it.'
-                : errorMessage(error)
-            }
-            // Trying again cannot fix a link that no longer matches.
-            onRetry={gone || badToken ? undefined : reload}
-          >
-            {gone ? <Button label="Remove from this device" onPress={forget} /> : null}
-            {lostKey || badToken ? (
-              <Button kind="primary" label="Open an edit link" href="/settings" />
-            ) : null}
-            {badToken ? <Button label="Remove edit link from this device" onPress={forget} /> : null}
-          </ErrorState>
-        )
-      ) : data.token ? (
-        <OwnerView
-          data={data}
-          token={data.token}
-          setData={(change) => setData((d) => ({ ...d, ...change(d) }))}
-          reload={reload}
-          say={say}
-          scrollRef={scrollRef}
-        />
-      ) : (
-        <ViewerView
-          data={data}
-          setData={(change) => setData((d) => ({ ...d, ...change(d) }))}
-          reload={reload}
-          say={say}
-        />
-      )}
+      {page}
     </Screen>
+  );
+
+  if (!failed && data.token) {
+    return (
+      <OwnerView
+        data={data}
+        token={data.token}
+        setData={(change) => setData((d) => ({ ...d, ...change(d) }))}
+        reload={reload}
+        say={say}
+        scrollRef={scrollRef}
+        frame={screen}
+      />
+    );
+  }
+
+  return screen(
+    failed ? (
+      loading ? (
+        <Loading page label="Loading list" />
+      ) : (
+        <ErrorState
+          page
+          title={errorTitle}
+          message={
+            gone
+              ? 'It was deleted or has expired. Check the link with the person who sent it.'
+              : errorMessage(error)
+          }
+          // Trying again cannot fix a link that no longer matches.
+          onRetry={gone || badToken ? undefined : reload}
+        >
+          {gone ? <Button label="Remove from this device" onPress={forget} /> : null}
+          {lostKey || badToken ? (
+            <Button kind="primary" label="Open an edit link" href="/settings" />
+          ) : null}
+          {badToken ? <Button label="Remove edit link from this device" onPress={forget} /> : null}
+        </ErrorState>
+      )
+    ) : (
+      <ViewerView
+        data={data}
+        setData={(change) => setData((d) => ({ ...d, ...change(d) }))}
+        reload={reload}
+        say={say}
+      />
+    ),
   );
 }
