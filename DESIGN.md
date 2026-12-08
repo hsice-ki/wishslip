@@ -62,15 +62,17 @@ Sentence case everywhere. No all-caps labels, no eyebrow labels, no monospace.
 
 ```
 ┌──────────────────────────┐
-│ Sam's birthday   [Share] │  title + theme mark
+│ Sam's birthday           │  title + theme mark
 │ March 14 · 12 wishes     │
+│ [List settings] [Reorder]│
 ├──────────────────────────┤
 │ ┌──────────┐┌──────────┐ │
-│ │  photo   ││  photo   │ │
+│ │ photo  ★ ││ photo  ☆ │ │  owner: card opens edit, star on the picture
 │ │◖- - - - ◗││◖- - - - ◗│ │  perforation with notches
 │ │Title  $40││Title  $18│ │
 │ └──────────┘└──────────┘ │
-│        [Add a wish]      │
+├──────────────────────────┤
+│ [Share list] [Add a wish]│  pinned bar; pop-ups sit above it
 └──────────────────────────┘
 ```
 

@@ -482,6 +482,8 @@ type ScreenProps = {
   scrollRef?: AnimatedRef<Animated.ScrollView>;
   /** `Toast`s, laid over the bottom of the screen. */
   toast?: ReactNode;
+  /** Main actions, pinned under the page so they never scroll away. Toasts sit above them. */
+  bar?: ReactNode;
 };
 
 export function Screen(props: ScreenProps) {
@@ -492,7 +494,7 @@ export function Screen(props: ScreenProps) {
   );
 }
 
-function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: ScreenProps) {
+function ScreenBody({ documentTitle, back = true, children, scrollRef, toast, bar }: ScreenProps) {
   const { theme, colors } = useTheme();
   const main = useRef<ComponentRef<typeof View>>(null);
   const [sheets, setSheets] = useState(0);
@@ -556,6 +558,11 @@ function ScreenBody({ documentTitle, back = true, children, scrollRef, toast }: 
             </View>
           ) : null}
         </View>
+        {bar ? (
+          <View style={[styles.bar, { backgroundColor: colors.card, borderColor: colors.line }]}>
+            <View style={styles.barColumn}>{bar}</View>
+          </View>
+        ) : null}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -565,10 +572,13 @@ export function Sheet({
   title,
   onClose,
   children,
+  footer,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  /** The sheet's main action, pinned under the scrolling part. */
+  footer?: ReactNode;
 }) {
   const { theme, colors } = useTheme();
   const headingId = useId();
@@ -619,7 +629,8 @@ export function Sheet({
     >
       <GestureHandlerRootView style={styles.fill}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          // Android too: a short sheet would otherwise sit wholly behind the keyboard.
+          behavior={web ? undefined : 'padding'}
           style={styles.backdrop}
           // Here rather than on the panel, so VoiceOver reaches the toast beside it.
           accessibilityViewIsModal
@@ -638,27 +649,34 @@ export function Sheet({
             aria-label={web ? undefined : title}
             style={[styles.sheet, { backgroundColor: colors.card }]}
           >
+            {/* Outside the scroll view, so Close stays reachable on a long form. */}
+            <View style={[styles.between, styles.sheetHead]}>
+              <T
+                ref={heading}
+                id={headingId}
+                variant="heading"
+                style={styles.grow}
+                {...onWeb({ tabIndex: -1 })}
+              >
+                {title}
+              </T>
+              <Button kind="quiet" label="Close" onPress={onClose} />
+            </View>
             <Animated.ScrollView
+              style={styles.sheetScroll}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={[
                 styles.sheetContent,
-                { paddingBottom: styles.sheetContent.paddingBottom + bottom },
+                { paddingBottom: footer ? 16 : styles.sheetContent.paddingBottom + bottom },
               ]}
             >
-              <View style={styles.between}>
-                <T
-                  ref={heading}
-                  id={headingId}
-                  variant="heading"
-                  style={styles.grow}
-                  {...onWeb({ tabIndex: -1 })}
-                >
-                  {title}
-                </T>
-                <Button kind="quiet" label="Close" onPress={onClose} />
-              </View>
               {children}
             </Animated.ScrollView>
+            {footer ? (
+              <View style={[styles.sheetFoot, { borderColor: colors.line, paddingBottom: 12 + bottom }]}>
+                {footer}
+              </View>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
@@ -939,7 +957,12 @@ export const styles = StyleSheet.create({
     borderTopRightRadius: 14,
     boxShadow: '0px -4px 16px rgba(0,0,0,0.2)',
   },
-  sheetContent: { padding: 16, paddingBottom: 32, gap: 16 },
+  sheetHead: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetContent: { padding: 16, paddingTop: 8, paddingBottom: 32, gap: 16 },
+  sheetFoot: { borderTopWidth: 1, paddingHorizontal: 16, paddingTop: 12, gap: 8 },
+  bar: { borderTopWidth: 1, alignItems: 'center' },
+  barColumn: { width: '100%', maxWidth: 720, paddingHorizontal: 16, paddingVertical: 12, gap: 8 },
   notice: { borderWidth: 1, borderRadius: 10, padding: 12, gap: 8 },
   dock: {
     position: 'absolute',

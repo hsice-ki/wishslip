@@ -24,38 +24,17 @@ Status: local beta. The app and its server run on one computer, and testers on t
 
 `CONTEXT.md` defines the terms used in the code. `DESIGN.md` describes the look.
 
-## Run it on your computer
+## How to run
 
-You need Node.js and npm. The project was built with Node 26.
+You need Node.js and npm. The project was built with Node 26. From the repository root:
 
-1. Install the app and build the web version:
+```
+cd api && npm run local
+```
 
-   ```
-   cd app
-   npm install
-   npm run export:web
-   ```
+It installs anything missing, builds the web app, creates `api/.dev.vars` with a random secret if there is none, migrates the local database and starts the server. Open `http://localhost:8787`. Extra arguments go to `wrangler dev`, for example `npm run local -- --port 8795`.
 
-2. Set up the server:
-
-   ```
-   cd ../api
-   npm install
-   cp .dev.vars.example .dev.vars
-   npm run db:migrate:local
-   ```
-
-   In PowerShell or cmd, use `copy` instead of `cp`. Replace the example value in `.dev.vars` with a random one before anyone else uses the server. The file shows how to generate it.
-
-3. Start it:
-
-   ```
-   npx wrangler dev --port 8787
-   ```
-
-   Open `http://localhost:8787`.
-
-To let other devices on your network connect, add `--ip 0.0.0.0` and give testers `http://<your computer's address>:8787`. Anyone on that network can then reach the server, and the connection is not encrypted. Do this only on a network you trust.
+To let other devices on your network connect, run `npm run local -- --ip 0.0.0.0` and give testers `http://<your computer's address>:8787`. Anyone on that network can then reach the server, and the connection is not encrypted. Do this only on a network you trust.
 
 ## Android beta
 

@@ -81,7 +81,7 @@ function HomeBody() {
       <Notice
         text={
           data.unsaved
-            ? 'This device would not save your edit rights. Open your wishlist and copy the edit link now.'
+            ? 'This device would not save your edit rights. Open your wishlist, then List settings, and copy the edit link now.'
             : null
         }
       />
