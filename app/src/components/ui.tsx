@@ -573,12 +573,20 @@ export function Sheet({
   onClose,
   children,
   footer,
+  closeLabel = 'Close',
+  dismissOutside,
+  menu,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   /** The sheet's main action, pinned under the scrolling part. */
   footer?: ReactNode;
+  closeLabel?: string;
+  /** A tap beside the panel closes it. Off for forms, where a stray tap would lose typing. */
+  dismissOutside?: boolean;
+  /** A small drop-down under the screen's top right corner, with no heading of its own. */
+  menu?: boolean;
 }) {
   const { theme, colors } = useTheme();
   const headingId = useId();
@@ -625,7 +633,7 @@ export function Sheet({
       onRequestClose={onClose}
       onShow={() => focus(heading.current)}
       // These reach the element with role="dialog".
-      {...onWeb({ 'aria-labelledby': headingId })}
+      {...onWeb(menu ? { 'aria-label': title } : { 'aria-labelledby': headingId })}
     >
       <GestureHandlerRootView style={styles.fill}>
         <KeyboardAvoidingView
@@ -636,6 +644,26 @@ export function Sheet({
           accessibilityViewIsModal
           {...themeData(theme)}
         >
+          {dismissOutside ? (
+            <Pressable
+              accessible={false}
+              tabIndex={-1}
+              onPress={onClose}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+          {menu ? (
+            <SafeAreaView edges={['top']} style={styles.menuArea}>
+              <View
+                ref={panel}
+                aria-label={web ? undefined : title}
+                style={[styles.menu, { backgroundColor: colors.card }]}
+              >
+                {children}
+              </View>
+            </SafeAreaView>
+          ) : (
+          <>
           {/* Its own room above the panel, so a toast never covers the sheet's controls. */}
           {host?.toast ? (
             <SafeAreaView edges={['top']} style={styles.grows}>
@@ -660,7 +688,7 @@ export function Sheet({
               >
                 {title}
               </T>
-              <Button kind="quiet" label="Close" onPress={onClose} />
+              <Button kind="quiet" label={closeLabel} onPress={onClose} />
             </View>
             <Animated.ScrollView
               style={styles.sheetScroll}
@@ -678,6 +706,8 @@ export function Sheet({
               </View>
             ) : null}
           </View>
+          </>
+          )}
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
     </Modal>
@@ -985,7 +1015,19 @@ export const styles = StyleSheet.create({
   toastShort: { flexWrap: 'nowrap', paddingVertical: 4, paddingRight: 4, gap: 0 },
   toastText: { flexGrow: 1, flexShrink: 1, flexBasis: 200 },
   toastTextShort: { flexBasis: 0 },
-  grows: { flexGrow: 1 },
+  grows: { flexGrow: 1, pointerEvents: 'box-none' },
+  // 64 clears the screen's padding and its header button.
+  menuArea: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    alignItems: 'flex-end',
+    paddingHorizontal: 16,
+    paddingTop: 64,
+    pointerEvents: 'box-none',
+  },
+  menu: { minWidth: 200, borderRadius: 14, padding: 8, boxShadow: '0px 4px 16px rgba(0,0,0,0.2)' },
   // 64 holds a two-line toast. A longer one pushes the panel down rather than cover it.
   aboveSheet: {
     flexGrow: 1,
@@ -996,6 +1038,7 @@ export const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 16,
     paddingVertical: 4,
+    pointerEvents: 'box-none',
   },
   toastActions: { flexDirection: 'row', gap: 8, marginLeft: 'auto' },
   state: { paddingVertical: 32, alignItems: 'center', gap: 12 },
@@ -1009,4 +1052,13 @@ export const styles = StyleSheet.create({
     gap: 12,
   },
   stacked: { flexDirection: 'column', alignItems: 'stretch' },
+  menuButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  menuLine: { width: 20, height: 2, borderRadius: 1 },
 });

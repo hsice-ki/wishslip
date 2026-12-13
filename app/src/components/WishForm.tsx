@@ -21,7 +21,7 @@ import type { Item, ItemInput } from '@/lib/types';
 import { isEditLink, toHttpUrl } from '@/lib/wishes';
 
 const EDIT_LINK =
-  'That is an edit link. Anyone who sees it could change your list, so it cannot go on a wish. Open it from Settings instead.';
+  'That is an edit link. Anyone who sees it could change your list, so it cannot go on a wish. To open it, go to the home screen, press New list, then Add a list from a link.';
 
 type Props = {
   initial?: Partial<Item>;

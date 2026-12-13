@@ -104,7 +104,7 @@ Screenshots are in the scratchpad (not the repo): home `l-01-home.png`, list `l-
 
 - Occasion list: New list → Kind "Occasion list" → Occasion "Birthday" → Theme "Birthday" (Create list turns gold) → Title input → type → hide keyboard (`KEYCODE_BACK`) → Create list. Result: list created, `POST /api/lists 201`. Tapping Create list while the keyboard is open hits the keyboard; hide it first.
 - One run returned from the form to home after tapping the Title label at (540,1070) following the Theme tap. Reproduced once; a second run with the same steps stayed on the form. Not diagnosed.
-- Settings: first name, themes (Hanukkah, Eid, Diwali toggles), open edit link, edit links per list, Privacy Policy, Terms of Service. Back is off screen after scrolling; use Android back or scroll up.
+- Settings (Home, 3-line button, Settings): first name, themes (Hanukkah, Eid, Diwali toggles), edit links per list, Privacy Policy, Terms of Service. Back is off screen after scrolling; use Android back or scroll up.
 - Dark mode: `adb shell cmd uimode night yes` changes home, list and settings; `adb shell cmd uimode night no` restores light.
 - Label check (uiautomator dump, clickable="true" with no text and no content-desc): 0 unlabeled nodes on home, list, add-wish sheet, new list, settings. One node reads `content-desc=" icon"` on the add-wish sheet; it has a label but it is a blank-named icon.
 

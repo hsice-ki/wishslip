@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useAnimatedRef } from 'react-native-reanimated';
 import type Animated from 'react-native-reanimated';
 
+import { NewListSheet } from '@/components/NewListSheet';
 import { OwnerView } from '@/components/OwnerView';
 import { Button, ErrorState, Loading, Screen, Toast, useToast } from '@/components/ui';
 import { ViewerView } from '@/components/ViewerView';
@@ -28,6 +29,7 @@ function ListScreen({ id }: { id: string }) {
     [error],
   );
   const [dismissed, setDismissed] = useState<Note | null>(null);
+  const [pasting, setPasting] = useState(false);
 
   const badToken = isRefused(error);
   const gone = isGone(error);
@@ -103,9 +105,10 @@ function ListScreen({ id }: { id: string }) {
         >
           {gone ? <Button label="Remove from this device" onPress={forget} /> : null}
           {lostKey || badToken ? (
-            <Button kind="primary" label="Open an edit link" href="/settings" />
+            <Button kind="primary" label="Open an edit link" onPress={() => setPasting(true)} />
           ) : null}
           {badToken ? <Button label="Remove edit link from this device" onPress={forget} /> : null}
+          {pasting ? <NewListSheet start="link" onClose={() => setPasting(false)} /> : null}
         </ErrorState>
       )
     ) : (

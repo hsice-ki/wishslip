@@ -180,3 +180,20 @@ export function viewerIntro({ kind, eventDate, ownerName }: Pick<List, 'kind' | 
   const until = kind === 'main' || !eventDate ? '' : ' until the date has passed';
   return `Pick a gift. ${ownerName || 'The owner'} will not see who is getting what${until}.`;
 }
+
+/** `month` is `YYYY-MM`. UTC throughout, so the device's time zone never moves a day. */
+export function shiftMonth(month: string, by: number): string {
+  const [year, m] = month.split('-').map(Number);
+  return isoDay(new Date(Date.UTC(year, m - 1 + by, 1))).slice(0, 7);
+}
+
+/** The cells of a Sunday-first month grid: nulls up to the 1st, then each day as `YYYY-MM-DD`. */
+export function monthCells(month: string): (string | null)[] {
+  const [year, m] = month.split('-').map(Number);
+  const lead = new Date(Date.UTC(year, m - 1, 1)).getUTCDay();
+  const length = new Date(Date.UTC(year, m, 0)).getUTCDate();
+  return [
+    ...Array<null>(lead).fill(null),
+    ...Array.from({ length }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`),
+  ];
+}

@@ -12,13 +12,24 @@ export function editRoute({ id, token }: { id: string; token: string }) {
 
 type Shared = { webUrl?: string | null; text?: string | null; meta?: { title?: string } | null };
 
+/** Where a Wishslip link inside any of these texts goes. An edit link wins over a share link. */
+export function linkRoute(...texts: (string | null | undefined)[]) {
+  for (const text of texts) {
+    const edit = parseEditLink(text ?? '');
+    // The edit link screen asks before anything is added to this device.
+    if (edit) return editRoute(edit);
+  }
+  for (const text of texts) {
+    const id = parseShareLink(text ?? '', webOrigin());
+    if (id) return { pathname: '/l/[id]' as const, params: { id } };
+  }
+  return null;
+}
+
 /** Where a link shared from another app goes. An edit link must never become a wish. */
 export function shareRoute(shared: Shared) {
-  const edit = parseEditLink(shared.text ?? '') ?? parseEditLink(shared.webUrl ?? '');
-  if (edit) return editRoute(edit);
-  const id =
-    parseShareLink(shared.text ?? '', webOrigin()) ?? parseShareLink(shared.webUrl ?? '', webOrigin());
-  if (id) return { pathname: '/l/[id]' as const, params: { id } };
+  const link = linkRoute(shared.text, shared.webUrl);
+  if (link) return link;
   const found = findUrl(shared.webUrl ?? shared.text ?? '');
   // An edit link too damaged to open is dropped rather than offered as a wish.
   const secret = [shared.webUrl, shared.text].some((v) => v && isEditLink(v));

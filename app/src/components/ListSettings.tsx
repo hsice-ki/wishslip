@@ -31,8 +31,6 @@ export function ListSettings({ list, token, onClose, onSaved, onStale, onCopyEdi
   const [occasion, setOccasion] = useState<Occasion>(list.occasion ?? 'other');
   const [theme, setTheme] = useState(list.theme);
   const [date, setDate] = useState(list.eventDate ?? '');
-  // Remounts the browser date input when the date is removed by button.
-  const [dateVersion, setDateVersion] = useState(0);
   const [dateError, setDateError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,28 +102,15 @@ export function ListSettings({ list, token, onClose, onSaved, onStale, onCopyEdi
               </T>
             </View>
           ) : (
-            <View style={styles.section}>
-              <DateField
-                key={dateVersion}
-                value={date}
-                min={tomorrowUtc()}
-                max={latestDate()}
-                onChange={(value) => {
-                  setDate(value);
-                  setDateError(null);
-                }}
-              />
-              {date ? (
-                <Button
-                  label="Remove date"
-                  onPress={() => {
-                    setDate('');
-                    setDateError(null);
-                    setDateVersion((n) => n + 1);
-                  }}
-                />
-              ) : null}
-            </View>
+            <DateField
+              value={date}
+              min={tomorrowUtc()}
+              max={latestDate()}
+              onChange={(value) => {
+                setDate(value);
+                setDateError(null);
+              }}
+            />
           )}
           {/* Outside the branch: a 409 locks the field and its message must stay visible. */}
           <Notice text={dateError} />
