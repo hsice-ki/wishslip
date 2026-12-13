@@ -155,9 +155,10 @@ export async function createList(
 export async function touchList(db: D1Database, list: ListRow, now: Date, wishesChanged = false): Promise<ListRow> {
   const at = now.toISOString();
   const touched = { ...list, last_active_at: at, updated_at: wishesChanged ? at : list.updated_at };
+  // Only a wish change writes updated_at, so a read cannot put back an older one.
   await db
-    .prepare('UPDATE lists SET last_active_at = ?, updated_at = ? WHERE id = ?')
-    .bind(touched.last_active_at, touched.updated_at, list.id)
+    .prepare('UPDATE lists SET last_active_at = ?1, updated_at = COALESCE(?2, updated_at) WHERE id = ?3')
+    .bind(at, wishesChanged ? at : null, list.id)
     .run();
   return touched;
 }
@@ -399,6 +400,6 @@ export async function runDailyJob(db: D1Database, now: Date): Promise<void> {
       .bind(new Date(now.getTime() - CACHE_TTL_MS).toISOString()),
     db
       .prepare('DELETE FROM rate_limits WHERE window_start <= ?1')
-      .bind(new Date(now.getTime() - DAY_MS / 24).toISOString()),
+      .bind(new Date(now.getTime() - DAY_MS).toISOString()),
   ]);
 }
