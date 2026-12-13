@@ -1,6 +1,6 @@
 # Wishslip redesign spec
 
-Status: goal confirmed on 2026-12-02. Phase 1 is built and in review. Logo: keep workshopping drafts 2, 4 and 5 in phase 2.
+Status: goal confirmed on 2026-12-02. Phase 1 is built and in review. Logo: trying 2b "W on the slip", not final.
 
 ## Goal
 
@@ -83,7 +83,7 @@ This replaces the colour, type and layout sections of `DESIGN.md`.
 ## Name and branding
 
 - Name: Wishslip. Trademark search still pending (`docs/roadmap.md`).
-- Logo and app icon: not final. Workshop drafts 2 (Torn W), 4 (Wrapped parcel) and 5 (Gift tag) from `docs/design/logos/` in phase 2.
+- Logo and app icon: not final. Trying 2b "W on the slip"; the other drafts are in `docs/design/logos/`.
 
 ## Stack and hosting
 
