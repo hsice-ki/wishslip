@@ -56,7 +56,7 @@ Ordering: starred wishes first, then `position` ascending.
 | Method + path | Auth | Body | Returns |
 |---|---|---|---|
 | `POST /api/lists` | `X-Owner-Key` | `{ kind, title, ownerName?, occasion?, theme, eventDate? }` | `201 { list, editToken }`. Only one `main` list per owner key: a second returns `409`. Exception: a main list the server created (cron auto-move) has no edit token yet; the next `POST` of `kind: "main"` with that owner key adopts it and returns `201 { list, editToken }` for the existing list, ignoring the body fields. |
-| `GET /api/lists/:id` | optional Bearer | | `{ list, items, role: "owner" \| "viewer" }`. Owner GET bumps `lastActiveAt`. |
+| `GET /api/lists/:id` | optional Bearer | | `{ list, items, role: "owner" \| "viewer" }`. Owner GET bumps `lastActiveAt` (once a day). |
 | `PATCH /api/lists/:id` | Bearer | any of `title, ownerName, occasion, theme, eventDate` | `{ list }` |
 | `DELETE /api/lists/:id` | Bearer | | `204` |
 | `POST /api/lists/:id/keep` | Bearer | | Ended occasion list becomes ongoing: `eventDate = null`, `ended = false`. `{ list }` |
@@ -91,20 +91,31 @@ Wish URLs pointing at this app's own `/e/` path are rejected with `400`, so an e
 
 ## Rate limits (per IP)
 
-Hourly limits use fixed-window counters in D1 keyed by hashed IP (the Workers Rate Limiting binding only supports 10s or 60s periods). The per-minute limit uses the binding.
+Counters are fixed windows in D1 keyed by hashed IP (the Workers Rate Limiting binding only supports 10s or 60s periods). The per-minute limit uses the binding. A refused request gets `429` with `Retry-After` in seconds.
 
-- `POST /api/lists`: 20 per hour.
-- `POST /api/unfurl`: 60 per hour.
-- Claims: 30 per hour.
-- `PUT /api/lists/:id/order`: 4,000 rows per hour. A reorder costs the wishes it moves, plus 2 for the list row and the counter. One that does not fit returns `429` and writes nothing.
-- `POST`, `PATCH`, `DELETE` on `/api/lists/:id/items` and `/api/lists/:id/items/:itemId`: 300 per hour.
-- Everything else: 300 per minute.
+Per request, per hour:
+
+- `POST /api/lists`: 20.
+- `POST /api/unfurl`: 60.
+- Claims: 30.
+- `POST`, `PATCH`, `DELETE` on `/api/lists/:id/items` and `/api/lists/:id/items/:itemId`: 300.
+- Every other `POST`, `PUT`, `PATCH` or `DELETE`: 300, shared.
+
+By rows written:
+
+- `PUT /api/lists/:id/order`: 4,000 rows per hour. A reorder costs the wishes it moves, plus 2 for the list row and the counter. One that does not fit writes nothing.
+- Per address and UTC day: 5,000 rows, counted from D1's `rows_written` (index rows included). Past it, every write is refused. Reads still work.
+- All addresses together and UTC day: 80,000 rows. Past it, only `POST /api/lists` and `POST /api/unfurl` are refused, so people with a list can keep using it.
+
+Everything, reads included: 300 per minute.
+
+An owner `GET` moves `lastActiveAt` at most once a day.
 
 ## Scheduled job (daily cron)
 
 1. `ended` is computed on read (eventDate earlier than yesterday UTC); the job does not store it.
 2. Ended lists past `eventDate + 30 days`: move unclaimed wishes to the owner key's main list (create if missing), delete the occasion list.
 3. Lists with no `eventDate` and `lastActiveAt` older than 2 years: delete.
-4. Purge unfurl cache rows older than 24h and rate-limit counters from past windows.
+4. Purge unfurl cache rows older than 24h and rate-limit counters older than 24h.
 
 `expiresAt` reports the next action time: `eventDate + 30d` for occasion lists with a date, `lastActiveAt + 2y` otherwise.

@@ -47,6 +47,8 @@ cd api && npm test && npm run typecheck
 cd app && npm test && npm run typecheck
 ```
 
+`npm test` in `api/` includes the SQL injection checks in `api/test/injection.test.ts`. Add each new input field to them.
+
 ## Not ready yet
 
 - Not tested on a real phone, on iPhone, or with a screen reader.

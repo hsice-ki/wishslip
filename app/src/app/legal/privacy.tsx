@@ -9,7 +9,7 @@ const sections: LegalSection[] = [
       'Your wishes: link, title, picture address, shop name and icon address, price, note, and whether you starred it.',
       'Your first name, only if you give it. The same applies to the name someone adds when they claim a wish.',
       'Scrambled copies (hashes) of the secret keys that prove who may edit a list or undo a claim. We do not store the keys themselves.',
-      'Your IP address is used to limit how many requests one connection can send. For hourly limits we store only a scrambled form, and the daily clean-up removes it.',
+      'Your IP address is used to limit how many requests one connection can send. For hourly and daily limits we store only a scrambled form, and the daily clean-up removes it.',
       'Details read from a shop page when someone pastes its link. We keep these for about a day so the same page is not fetched again and again.',
     ],
   },

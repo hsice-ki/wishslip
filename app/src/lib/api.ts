@@ -20,6 +20,8 @@ export class ApiError extends Error {
     readonly code: ErrorCode,
     readonly status: number,
     message: string,
+    /** Seconds the server asks us to wait, on a `rate_limited` answer. */
+    readonly retryAfter?: number,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -102,12 +104,19 @@ const RULES: [RegExp, (...found: string[]) => string][] = [
   [/already has a main wishlist$/, () => 'This device already has a main wishlist.'],
 ];
 
+function waitFor(seconds: number): string {
+  const minutes = Math.ceil(seconds / 60);
+  const [n, unit] = minutes < 60 ? [minutes, 'minute'] : [Math.ceil(minutes / 60), 'hour'];
+  return `Too many requests. Try again in ${n} ${unit}${n === 1 ? '' : 's'}.`;
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     for (const [pattern, say] of RULES) {
       const found = pattern.exec(error.message);
       if (found) return say(...found.slice(1));
     }
+    if (error.code === 'rate_limited' && error.retryAfter) return waitFor(error.retryAfter);
     return MESSAGES[error.code];
   }
   // Matched by name so the API client does not depend on device storage.
@@ -164,7 +173,8 @@ async function request<T>(path: string, { method = 'GET', body, headers }: Optio
     const data = await response.json().catch(() => null);
     if (!response.ok) {
       const code = CODES.find((c) => c === data?.error?.code) ?? 'unknown';
-      throw new ApiError(code, response.status, data?.error?.message ?? `HTTP ${response.status}`);
+      const retryAfter = Number(response.headers?.get('retry-after')) || undefined;
+      throw new ApiError(code, response.status, data?.error?.message ?? `HTTP ${response.status}`, retryAfter);
     }
     // A 2xx without JSON means something other than the API answered, such as the web app's HTML.
     if (data === null) throw new ApiError('unknown', response.status, 'Response was not JSON');

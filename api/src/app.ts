@@ -18,7 +18,7 @@ import {
   unclaimWish,
 } from './lifecycle';
 import { injectPreview } from './preview';
-import { addressOf, chargeHour, rateLimit, REORDER_ROWS_PER_HOUR } from './ratelimit';
+import { addressOf, chargeHour, rateLimit, REORDER_ROWS_PER_HOUR, secondsToNextHour } from './ratelimit';
 import type { ListRow, Role } from './rows';
 import * as store from './store';
 import { unfurl } from './unfurl/fetch';
@@ -35,6 +35,7 @@ const localCors = cors({
   origin: (origin) => origin,
   allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowHeaders: ['Authorization', 'Content-Type', 'X-Owner-Key', 'X-Claim-Token'],
+  exposeHeaders: ['Retry-After'],
 });
 
 const liveList = (c: Context<App>, now: Date) => openList(c.env.DB, c.req.param('id')!, now);
@@ -97,7 +98,10 @@ app.get('/api/lists/:id', async (c) => {
   if (c.req.header('authorization')) {
     await requireToken(c, list);
     role = 'owner';
-    list = await touchList(c.env.DB, list, now);
+    // Once a day is plenty for a two-year inactivity rule, and spares a write on every visit.
+    if (list.last_active_at.slice(0, 10) !== now.toISOString().slice(0, 10)) {
+      list = await touchList(c.env.DB, list, now);
+    }
   }
   const items = await store.listItems(c.env.DB, list.id);
   c.header('Cache-Control', 'no-store');
@@ -230,5 +234,9 @@ app.onError((error, c) => {
   if (!(error instanceof ApiError)) console.error(error);
   const { code, message, status } =
     error instanceof ApiError ? error : new ApiError('internal', 'Something went wrong');
+  if (code === 'rate_limited') {
+    // A reorder over its row limit names no time; its window is the hour.
+    c.header('Retry-After', String((error as ApiError).retryAfter ?? secondsToNextHour(new Date())));
+  }
   return c.json({ error: { code, message } }, status);
 });

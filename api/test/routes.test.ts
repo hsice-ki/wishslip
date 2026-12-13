@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { hashToken, hmac, newToken } from '../src/crypto';
 import { moveToMain } from '../src/lifecycle';
@@ -801,7 +801,7 @@ describe('rate limit abuse', () => {
       call('/api/unfurl', { method: 'POST', body: {}, headers: { 'cf-connecting-ip': '203.0.113.13' } });
     for (let i = 0; i < 60; i++) expect((await attempt()).status).toBe(400);
     for (let i = 0; i < 3; i++) expect((await attempt()).status).toBe(429);
-    expect(await env.DB.prepare('SELECT count FROM rate_limits').first('count')).toBe(60);
+    expect(await env.DB.prepare("SELECT count FROM rate_limits WHERE key LIKE 'unfurl:%'").first('count')).toBe(60);
   });
 
   it('puts the per minute limiter in front of the hourly counter', async () => {
@@ -817,7 +817,7 @@ describe('rate limit abuse', () => {
     for (const ip of ['2001:db8:1:2::1', '2001:0db8:0001:0002:ffff:ffff:ffff:ffff', '2001:db8:1:3::1']) {
       await call('/api/unfurl', { method: 'POST', body: {}, headers: { 'cf-connecting-ip': ip } });
     }
-    const counts = await env.DB.prepare('SELECT count FROM rate_limits ORDER BY count').all();
+    const counts = await env.DB.prepare("SELECT count FROM rate_limits WHERE key LIKE 'unfurl:%' ORDER BY count").all();
     expect(counts.results).toEqual([{ count: 1 }, { count: 2 }]);
   });
 
@@ -833,12 +833,82 @@ describe('rate limit abuse', () => {
   });
 });
 
+describe('write budgets', () => {
+  const today = () => `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const seed = async (key: string, count: number) => {
+    await env.DB.prepare('INSERT INTO rate_limits VALUES (?1, ?2, ?3)').bind(key, today(), count).run();
+  };
+  const used = (key: string) =>
+    env.DB.prepare('SELECT count FROM rate_limits WHERE key = ?1 AND window_start = ?2').bind(key, today()).first<number>('count');
+  const keyFor = async (ip: string) => `rows:${await hmac('test-secret', `${today()}|${ip}`)}`;
+  const create = (ip: string) =>
+    call('/api/lists', {
+      method: 'POST',
+      headers: { 'x-owner-key': newToken(), 'cf-connecting-ip': ip },
+      body: { kind: 'occasion', title: 'A', theme: 'plain' },
+    });
+  beforeEach(async () => {
+    await env.DB.prepare('DELETE FROM rate_limits').run();
+  });
+
+  it('counts the rows a request really writes, index rows included', async () => {
+    expect((await create('203.0.113.20')).status).toBe(201);
+    const rows = await used(await keyFor('203.0.113.20'));
+    // A list and its indexes, the hourly counter and the two daily counters.
+    expect(rows).toBeGreaterThanOrEqual(6);
+    expect(rows).toBeLessThan(20);
+    expect(await used('rows:all')).toBe(rows);
+  });
+
+  it('refuses every write from an address past 5,000 rows a day, but still reads', async () => {
+    const list = await makeList();
+    const ip = '203.0.113.21';
+    await seed(await keyFor(ip), 5_000);
+    const headers = { 'cf-connecting-ip': ip };
+    const path = `/api/lists/${list.id}`;
+    const blocked = await call(path, { method: 'DELETE', token: list.token, headers });
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect((await call(path, { headers })).status).toBe(200);
+  });
+
+  it('past 80,000 rows in all, stops new lists and lookups but not people with a list', async () => {
+    const list = await makeList();
+    const item = await makeItem(list);
+    await env.DB.prepare('DELETE FROM rate_limits').run();
+    await seed('rows:all', 80_000);
+    expect((await create('203.0.113.22')).status).toBe(429);
+    expect((await call('/api/unfurl', { method: 'POST', body: {} })).status).toBe(429);
+    expect((await claim(list.id, item)).status).toBe(201);
+    expect((await call(`/api/lists/${list.id}`, { method: 'PATCH', token: list.token, body: { title: 'x' } })).status).toBe(200);
+  });
+
+  it('limits a write route with no rule of its own to 300 an hour', async () => {
+    const list = await makeList();
+    const headers = { 'cf-connecting-ip': '203.0.113.23' };
+    const rename = () =>
+      call(`/api/lists/${list.id}`, { method: 'PATCH', token: newToken(), body: { title: 'x' }, headers });
+    for (let i = 0; i < 300; i++) expect((await rename()).status).toBe(403);
+    const blocked = await rename();
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('retry-after'))).toBeLessThanOrEqual(3600);
+  });
+
+  it('writes nothing for a second owner read on the same day', async () => {
+    const list = await makeList();
+    await env.DB.prepare('DELETE FROM rate_limits').run();
+    const headers = { 'cf-connecting-ip': '203.0.113.24' };
+    await call(`/api/lists/${list.id}`, { token: list.token, headers });
+    expect(await env.DB.prepare('SELECT count(*) AS n FROM rate_limits').first('n')).toBe(0);
+  });
+});
+
 describe('rate limit hashing', () => {
   it('stores an HMAC of the window and address', async () => {
     await env.DB.prepare('DELETE FROM rate_limits').run();
     const ip = '203.0.113.12';
     await call('/api/unfurl', { method: 'POST', body: {}, headers: { 'cf-connecting-ip': ip } });
-    const row = await env.DB.prepare('SELECT key, window_start AS at FROM rate_limits').first<{
+    const row = await env.DB.prepare("SELECT key, window_start AS at FROM rate_limits WHERE key LIKE 'unfurl:%'").first<{
       key: string;
       at: string;
     }>();

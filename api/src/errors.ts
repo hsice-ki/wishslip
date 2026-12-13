@@ -17,6 +17,8 @@ export class ApiError extends Error {
   constructor(
     readonly code: ErrorCode,
     message: string,
+    /** Seconds until a `rate_limited` request is worth repeating. */
+    readonly retryAfter?: number,
   ) {
     super(message);
     this.status = STATUS[code];

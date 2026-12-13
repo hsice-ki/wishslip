@@ -174,3 +174,13 @@ describe('toast reasons', () => {
     expect(briefReason(device)).toBe('Allow storage first.');
   });
 });
+
+describe('rate limit wait', () => {
+  it.each([
+    [30, 'Too many requests. Try again in 1 minute.'],
+    [600, 'Too many requests. Try again in 10 minutes.'],
+    [32_000, 'Too many requests. Try again in 9 hours.'],
+  ])('says how long %i seconds is', (seconds, message) => {
+    expect(errorMessage(new ApiError('rate_limited', 429, 'x', seconds))).toBe(message);
+  });
+});
