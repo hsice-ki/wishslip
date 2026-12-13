@@ -1,3 +1,4 @@
+import { viewerIntro } from '@/lib/wishes';
 import { accents, base, colorsFor } from '@/lib/theme';
 import type { Item, List, Theme } from '@/lib/types';
 import {
@@ -280,4 +281,15 @@ describe('theme contrast (WCAG)', () => {
       }
     });
   }
+});
+
+describe('viewerIntro', () => {
+  it('promises secrecy only as long as it lasts', () => {
+    expect(viewerIntro({ kind: 'occasion', eventDate: '2027-03-14', ownerName: 'Ami' })).toBe(
+      'Pick a gift. Ami will not see who is getting what until the date has passed.',
+    );
+    expect(viewerIntro({ kind: 'main', eventDate: null, ownerName: null })).toBe(
+      'Pick a gift. The owner will not see who is getting what.',
+    );
+  });
 });

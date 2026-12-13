@@ -20,9 +20,10 @@ type Props = {
   onSaved: (list: List) => void;
   /** The server knows something this screen does not, such as the list having ended. */
   onStale: () => void;
+  onCopyEditLink: () => void;
 };
 
-export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) {
+export function ListSettings({ list, token, onClose, onSaved, onStale, onCopyEditLink }: Props) {
   const main = list.kind === 'main';
   const extras = useLoad(() => storage.extraThemes());
   const [title, setTitle] = useState(list.title);
@@ -138,6 +139,12 @@ export function ListSettings({ list, token, onClose, onSaved, onStale }: Props) 
       />
       <Notice text={message} />
       <Button kind="primary" label="Save changes" busy={busy} onPress={save} />
+      <View style={styles.section}>
+        <T variant="small" muted>
+          Your edit link is the only way to change this list on another device. Keep it private.
+        </T>
+        <Button label="Copy edit link" onPress={onCopyEditLink} />
+      </View>
       {main ? null : <DeleteList list={list} token={token} />}
     </Sheet>
   );

@@ -8,7 +8,7 @@ import { claimWish, settleClaims, undoClaim } from '@/lib/claims';
 import type { Say } from '@/lib/flash';
 import { storage } from '@/lib/storage';
 import type { Item, ListData } from '@/lib/types';
-import { visibleItems } from '@/lib/wishes';
+import { viewerIntro, visibleItems } from '@/lib/wishes';
 
 type Props = {
   data: ListData;
@@ -122,16 +122,16 @@ export function ViewerView({ data, setData, reload, say }: Props) {
         action={<Button label={saved ? 'Remove from saved' : 'Save list'} onPress={toggleSaved} />}
       />
       {list.ended ? <T>{PASSED}</T> : null}
+      {!list.ended && items.length ? <T>{viewerIntro(list)}</T> : null}
       {items.length === 0 ? (
         <Empty text="No wishes yet. Save this list and check back later." />
       ) : (
         <WishGrid
           items={items}
           render={(wish) => (
-            <WishCard wish={wish}>
+            <WishCard wish={wish} forViewer>
               {!wish.claim && !list.ended ? (
                 <Button
-                  kind="primary"
                   label="I'm getting this"
                   accessibilityLabel={`I'm getting this: ${wish.title}`}
                   busy={busy === wish.id}

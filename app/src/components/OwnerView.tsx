@@ -1,5 +1,7 @@
 import { router } from 'expo-router';
+import type { Href } from 'expo-router';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { AnimatedRef } from 'react-native-reanimated';
 import type Animated from 'react-native-reanimated';
@@ -16,10 +18,11 @@ import { flash } from '@/lib/flash';
 import type { Say } from '@/lib/flash';
 import { copy, editLink, shareList } from '@/lib/links';
 import { deleteList, moveToMain } from '@/lib/owner';
+import { storage } from '@/lib/storage';
 import type { Outcome } from '@/lib/owner';
 import { queued } from '@/lib/queue';
 import type { Item, ItemInput, List, ListData } from '@/lib/types';
-import { applyOrder, moveWish, ownerBanner, visibleItems } from '@/lib/wishes';
+import { applyOrder, moveWish, ownerBanner, toHttpUrl, visibleItems } from '@/lib/wishes';
 
 type Props = {
   data: ListData;
@@ -28,9 +31,13 @@ type Props = {
   reload: () => void;
   say: Say;
   scrollRef: AnimatedRef<Animated.ScrollView>;
+  /** Wraps the view in its screen, which pins `bar` under the page. */
+  frame: (page: ReactNode, bar: ReactNode) => ReactNode;
 };
 
-export function OwnerView({ data, token, setData, reload, say, scrollRef }: Props) {
+const CLAIMS_WARNING = 'Open your own list in this app, not from the link, to keep claims hidden.';
+
+export function OwnerView({ data, token, setData, reload, say, scrollRef, frame }: Props) {
   const { list } = data;
   const items = visibleItems(list, data.items, 'owner');
   const columns = columnsFor(useWindowDimensions().width);
@@ -40,6 +47,11 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
   const [editingId, setEditingId] = useState<string | null>(null);
   const [endingOpen, setEndingOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [reordering, setReordering] = useState(false);
+  // Nothing is left to reorder once only one wish remains.
+  const sorting = reordering && items.length > 1;
+  // The grid keeps the dropped order when the saved one equals the old one, so it is rebuilt.
+  const [snaps, setSnaps] = useState(0);
   const editing = items.find((w) => w.id === editingId);
 
   const setItems = (change: (items: Item[]) => Item[]) =>
@@ -92,6 +104,7 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
   function dragged(ordered: Item[]) {
     const next = applyOrder(ordered);
     const snapped = next.some((w, i) => w.id !== ordered[i].id);
+    if (snapped) setSnaps((n) => n + 1);
     reorder(next, snapped ? 'Starred wishes stay first' : 'Order saved');
   }
 
@@ -118,48 +131,66 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
 
   async function share() {
     const note = await shareList(list.id);
+    // Said once, the first time: a phone's own browser holds no edit key, so it would show claims.
+    if (Platform.OS !== 'web' && !(await storage.sharedBefore())) {
+      await storage.markShared();
+      return say(CLAIMS_WARNING, true);
+    }
     say(note?.text ?? null, note?.keep);
   }
 
-  const card = (wish: Item) => (
-    <WishCard wish={wish}>
-      <View style={own.actions}>
-        <StarButton wish={wish} onPress={() => toggleStar(wish)} />
-        {items.length > 1 ? (
+  const card = (wish: Item) =>
+    sorting ? (
+      <WishCard wish={wish}>
+        <View style={own.sort}>
           <DragHandle
             wish={wish}
             onMove={(step) => move(wish, step)}
             onOpen={() => setEditingId(wish.id)}
           />
-        ) : null}
-        <Button
-          kind="quiet"
-          label="Edit"
-          accessibilityLabel={`Edit ${wish.title}`}
-          onPress={() => setEditingId(wish.id)}
-          style={own.edit}
-        />
-      </View>
-    </WishCard>
+        </View>
+      </WishCard>
+    ) : (
+      <WishCard
+        wish={wish}
+        onOpen={() => setEditingId(wish.id)}
+        openLabel={`Edit ${wish.title}`}
+        corner={<StarButton wish={wish} onPress={() => toggleStar(wish)} />}
+      />
+    );
+
+  const addButton = (kind: 'primary' | 'secondary', style?: object) => (
+    <Button kind={kind} label="Add a wish" onPress={() => setAdding(true)} style={style} />
   );
 
-  return (
+  const bar = sorting ? (
+    <Button kind="primary" label="Done reordering" onPress={() => setReordering(false)} />
+  ) : items.length ? (
+    <>
+      <T variant="small" muted style={styles.center}>
+        Friends see your list without an account.
+      </T>
+      <View style={styles.inline}>
+        <Button kind="primary" label="Share list" onPress={share} style={styles.grow} />
+        {addButton('secondary', styles.grow)}
+      </View>
+    </>
+  ) : null;
+
+  const page = (
     <>
       <ListHeader
         list={list}
         count={items.length}
         action={
           <View style={own.header}>
-            <Button label="Share list" onPress={share} />
             <Button label="List settings" onPress={() => setSettingsOpen(true)} />
+            {items.length > 1 && !sorting ? (
+              <Button label="Reorder" onPress={() => setReordering(true)} />
+            ) : null}
           </View>
         }
       />
-      {Platform.OS !== 'web' ? (
-        <T variant="small" muted>
-          Open your own list in this app, not from the link, to keep claims hidden.
-        </T>
-      ) : null}
       {banner ? (
         <Banner text={banner}>
           {ended ? (
@@ -170,41 +201,37 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
 
       {items.length === 0 ? (
         <Empty text="Paste a link to add your first wish.">
-          <Button kind="primary" label="Add a wish" onPress={() => setAdding(true)} />
+          {addButton('primary')}
+          <Button kind="quiet" label="Share list" onPress={share} />
         </Empty>
       ) : (
-        <>
-          <View style={{ marginHorizontal: 0 }}>
-            <Sortable.Grid
-              columns={columns}
-              data={items}
-              keyExtractor={(wish) => wish.id}
-              renderItem={({ item }) => card(item)}
-              onDragEnd={({ data: ordered, fromIndex, toIndex }) => {
-                if (fromIndex !== toIndex) dragged(ordered);
-              }}
-              rowGap={GRID_GAP}
-              columnGap={GRID_GAP}
-              customHandle
-              scrollableRef={scrollRef}
-              overDrag="vertical"
-            />
-          </View>
-          <Button kind="primary" label="Add a wish" onPress={() => setAdding(true)} />
-        </>
+        <Sortable.Grid
+          key={snaps}
+          columns={columns}
+          data={items}
+          keyExtractor={(wish) => wish.id}
+          renderItem={({ item }) => card(item)}
+          onDragEnd={({ data: ordered, fromIndex, toIndex }) => {
+            if (fromIndex !== toIndex) dragged(ordered);
+          }}
+          rowGap={GRID_GAP}
+          columnGap={GRID_GAP}
+          customHandle
+          scrollableRef={scrollRef}
+          overDrag="vertical"
+        />
       )}
 
-      <View style={styles.section}>
-        <T variant="small" muted>
-          Your edit link is the only way to change this list on another device. Keep it private.
-        </T>
-        <Button label="Copy edit link" onPress={copyEditLink} />
-      </View>
-
       {adding ? (
-        <Sheet title="Add a wish" onClose={() => setAdding(false)}>
-          <WishForm submitLabel="Add a wish" onSubmit={add} />
-        </Sheet>
+        <WishForm
+          submitLabel="Add a wish"
+          onSubmit={add}
+          frame={(fields, action) => (
+            <Sheet title="Add a wish" onClose={() => setAdding(false)} footer={action}>
+              {fields}
+            </Sheet>
+          )}
+        />
       ) : null}
 
       {editing ? (
@@ -230,6 +257,7 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
             reload();
           }}
           onStale={reload}
+          onCopyEditLink={copyEditLink}
         />
       ) : null}
 
@@ -247,6 +275,8 @@ export function OwnerView({ data, token, setData, reload, say, scrollRef }: Prop
       ) : null}
     </>
   );
+
+  return frame(page, bar);
 }
 
 function leave({ openId, message, saved }: Outcome) {
@@ -346,30 +376,39 @@ function EditSheet({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const shop = wish.url ? toHttpUrl(wish.url) : null;
   return (
-    <Sheet title="Edit wish" onClose={onClose}>
-      <View style={own.row}>
-        <Button label="Move earlier" disabled={!canMove(-1)} onPress={() => onMove(-1)} />
-        <Button label="Move later" disabled={!canMove(1)} onPress={() => onMove(1)} />
-      </View>
-      <WishForm initial={wish} submitLabel="Save wish" onSubmit={onSave} />
-      <Notice text={error} />
-      <ConfirmButton
-        label="Delete wish"
-        question="Delete this wish? This cannot be undone."
-        confirmLabel="Yes, delete wish"
-        busy={busy}
-        onConfirm={async () => {
-          setBusy(true);
-          try {
-            await onDelete();
-          } catch (e) {
-            setError(`The wish was not deleted. ${errorMessage(e)}`);
-            setBusy(false);
-          }
-        }}
-      />
-    </Sheet>
+    <WishForm
+      initial={wish}
+      submitLabel="Save wish"
+      onSubmit={onSave}
+      frame={(fields, action) => (
+        <Sheet title="Edit wish" onClose={onClose} footer={action}>
+          {shop ? <Button label="Open in shop" href={shop as Href} /> : null}
+          <View style={own.row}>
+            <Button label="Move earlier" disabled={!canMove(-1)} onPress={() => onMove(-1)} />
+            <Button label="Move later" disabled={!canMove(1)} onPress={() => onMove(1)} />
+          </View>
+          {fields}
+          <Notice text={error} />
+          <ConfirmButton
+            label="Delete wish"
+            question="Delete this wish? This cannot be undone."
+            confirmLabel="Yes, delete wish"
+            busy={busy}
+            onConfirm={async () => {
+              setBusy(true);
+              try {
+                await onDelete();
+              } catch (e) {
+                setError(`The wish was not deleted. ${errorMessage(e)}`);
+                setBusy(false);
+              }
+            }}
+          />
+        </Sheet>
+      )}
+    />
   );
 }
 
@@ -470,11 +509,10 @@ function EndingSheet({
 
 const own = StyleSheet.create({
   header: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 },
-  icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  sort: { alignItems: 'center' },
+  icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', gap: 4 },
   star: { fontSize: 24, lineHeight: 28 },
   outline: { position: 'absolute', left: 0, top: 0 },
   bar: { width: 18, height: 2, borderRadius: 1 },
-  edit: { paddingHorizontal: 8 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });
