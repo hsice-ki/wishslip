@@ -1,6 +1,8 @@
-import type { Href } from 'expo-router';
+import { type Href, router } from 'expo-router';
+import { useState } from 'react';
 import { Platform, View } from 'react-native';
 
+import { NewListSheet } from '@/components/NewListSheet';
 import { ThemeMark } from '@/components/ThemeMark';
 import { useTheme } from '@/components/theming';
 import {
@@ -8,13 +10,14 @@ import {
   Empty,
   ErrorState,
   Header,
+  hoverable,
   Loading,
   Notice,
   Screen,
+  Sheet,
   styles,
   T,
   Tap,
-  TextLink,
 } from '@/components/ui';
 import { ApiError, errorMessage, isGone, isRefused } from '@/lib/api';
 import { groupFailures, loadHome, needsOwnRow } from '@/lib/home';
@@ -35,12 +38,14 @@ export default function Home() {
 
 function HomeBody() {
   const { data, error, loading, reload } = useLoad(loadHome);
+  const [adding, setAdding] = useState<'choose' | 'link' | null>(null);
+  const openEditLink = () => setAdding('link');
 
   const header = (
     <Header>
       <View style={styles.between}>
         <T variant="title">Wishslip</T>
-        <Button label="Settings" href="/settings" />
+        <HomeMenu />
       </View>
     </Header>
   );
@@ -87,7 +92,7 @@ function HomeBody() {
       />
       {failures ? (
         <ErrorState title={failures.title} message={failures.message} onRetry={reload}>
-          {failures.needsEditLink ? <OpenEditLink /> : null}
+          {failures.needsEditLink ? <OpenEditLink onPress={openEditLink} /> : null}
         </ErrorState>
       ) : null}
       {rows(mains).length || mainBlock ? (
@@ -98,6 +103,7 @@ function HomeBody() {
               key={o.id}
               owned={o}
               onRetry={reload}
+              onEditLink={openEditLink}
               title={
                 o.data
                   ? homeTitle(o.data.list, data.ownMainId ?? data.mainId, mains.length)
@@ -115,7 +121,9 @@ function HomeBody() {
               }
               onRetry={elsewhere ? undefined : reload}
             >
-              {elsewhere || isEditKeyError(data.mainError) ? <OpenEditLink /> : null}
+              {elsewhere || isEditKeyError(data.mainError) ? (
+                <OpenEditLink onPress={openEditLink} />
+              ) : null}
             </ErrorState>
           ) : null}
         </View>
@@ -125,21 +133,23 @@ function HomeBody() {
         {occasions.length === 0 ? (
           <Empty text="Make a list for a birthday, Christmas or another day." />
         ) : (
-          rows(occasions).map((o) => <OwnedRow key={o.id} owned={o} onRetry={reload} />)
+          rows(occasions).map((o) => (
+            <OwnedRow key={o.id} owned={o} onRetry={reload} onEditLink={openEditLink} />
+          ))
         )}
-        <Button kind="primary" label="New list" href="/new" />
+        <Button kind="primary" label="New list" onPress={() => setAdding('choose')} />
       </View>
       <View style={styles.section}>
         <T variant="heading">Friends&apos; lists</T>
         {data.friends.length === 0 ? (
-          // A phone opens a share link in the browser, so point to the paste field instead.
-          Platform.OS === 'web' ? (
-            <Empty text="Open a friend's share link and press Save list to keep it here." />
-          ) : (
-            <Empty text="Paste a friend's share link in Settings, or share it to Wishslip.">
-              <TextLink label="Open Settings" href="/settings" />
-            </Empty>
-          )
+          <Empty
+            text={
+              // A phone can also receive a share link from another app.
+              Platform.OS === 'web'
+                ? "To keep a friend's list here, press New list and paste their link, then press Save list."
+                : "To keep a friend's list here, press New list and paste their link, or share it to Wishslip. Then press Save list."
+            }
+          />
         ) : (
           data.friends.map((friend: SavedList) => (
             <Row
@@ -151,23 +161,53 @@ function HomeBody() {
           ))
         )}
       </View>
+      {adding ? <NewListSheet start={adding} onClose={() => setAdding(null)} /> : null}
+    </>
+  );
+}
+
+/** Three lines that open a small drop-down. */
+function HomeMenu() {
+  const { colors } = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Tap
+        accessibilityRole="button"
+        accessibilityLabel="Menu"
+        aria-expanded={open}
+        onPress={() => setOpen(true)}
+        style={({ pressed }) => [styles.menuButton, { opacity: pressed ? 0.6 : 1 }]}
+        {...hoverable}
+      >
+        {[0, 1, 2].map((line) => (
+          <View key={line} style={[styles.menuLine, { backgroundColor: colors.ink }]} />
+        ))}
+      </Tap>
+      {open ? (
+        <Sheet menu dismissOutside title="Menu" onClose={() => setOpen(false)}>
+          <Button kind="quiet" label="Settings" href="/settings" onPress={() => setOpen(false)} />
+        </Sheet>
+      ) : null}
     </>
   );
 }
 
 const listHref = (id: string): Href => ({ pathname: '/l/[id]', params: { id } });
 
-function OpenEditLink() {
-  return <Button label="Open an edit link" href="/settings" />;
+function OpenEditLink({ onPress }: { onPress: () => void }) {
+  return <Button label="Open an edit link" onPress={onPress} />;
 }
 
 function OwnedRow({
   owned,
   onRetry,
+  onEditLink,
   title,
 }: {
   owned: Owned;
   onRetry: () => void;
+  onEditLink: () => void;
   title?: string;
 }) {
   const { data, error, id, name = 'A list' } = owned;
@@ -180,7 +220,7 @@ function OwnedRow({
         message={gone ? 'It was deleted or has expired.' : errorMessage(error)}
         onRetry={needsOwnRow(error) ? undefined : onRetry}
       >
-        {refused || isEditKeyError(error) ? <OpenEditLink /> : null}
+        {refused || isEditKeyError(error) ? <OpenEditLink onPress={onEditLink} /> : null}
         {needsOwnRow(error) ? (
           <Button
             label={refused ? 'Remove edit link from this device' : 'Remove from this device'}
