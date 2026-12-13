@@ -99,6 +99,8 @@ export function WishCard({ wish, children, onOpen, openLabel, corner, forViewer 
   const reduced = useReducedMotion();
   const scale = useSharedValue(1);
   const taken = !!wish.claim;
+  const priceLine = [wish.price, wish.siteName].filter(Boolean).join(' · ');
+  const takenLine = wish.claim ? (wish.claim.name ? `Taken by ${wish.claim.name}` : 'Taken') : '';
   const shift = useSharedValue(taken ? 2 : 0);
 
   useEffect(() => {
@@ -147,9 +149,9 @@ export function WishCard({ wish, children, onOpen, openLabel, corner, forViewer 
           <T variant="wish" numberOfLines={3}>
             {wish.title}
           </T>
-          {wish.price || wish.siteName ? (
+          {priceLine ? (
             <T variant="small" muted numberOfLines={2}>
-              {[wish.price, wish.siteName].filter(Boolean).join(' · ')}
+              {priceLine}
             </T>
           ) : null}
           {wish.note ? (
@@ -158,7 +160,7 @@ export function WishCard({ wish, children, onOpen, openLabel, corner, forViewer 
             </T>
           ) : null}
           {taken ? (
-            <T variant="wish">{wish.claim?.name ? `Taken by ${wish.claim.name}` : 'Taken'}</T>
+            <T variant="wish">{takenLine}</T>
           ) : null}
         </View>
         {children}
@@ -171,7 +173,8 @@ export function WishCard({ wish, children, onOpen, openLabel, corner, forViewer 
       {onOpen ? (
         <Tap
           accessibilityRole="button"
-          accessibilityLabel={openLabel ?? wish.title}
+          // A button's name replaces its contents for screen readers, so it carries the details.
+          accessibilityLabel={[openLabel ?? wish.title, priceLine, wish.note, takenLine].filter(Boolean).join(', ')}
           onPress={onOpen}
           {...press}
           {...hoverable}
