@@ -6,15 +6,22 @@
     "orientation": "portrait",
     "scheme": "wishslip",
     "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "app.wishslip"
     },
     "android": {
       "package": "app.wishslip",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "monochromeImage": "./assets/adaptive-monochrome.png",
+        "backgroundColor": "#1D5C66"
+      },
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "single"
+      "output": "single",
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-router",
@@ -22,7 +29,9 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#F2F3F0",
-          "dark": { "backgroundColor": "#15191B" }
+          "image": "./assets/splash.png",
+          "imageWidth": 240,
+          "dark": { "backgroundColor": "#15191B", "image": "./assets/splash-dark.png" }
         }
       ],
       "expo-secure-store",

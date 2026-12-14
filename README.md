@@ -54,6 +54,6 @@ cd app && npm test && npm run typecheck
 - Not tested on a real phone, on iPhone, or with a screen reader.
 - The Privacy Policy and Terms are drafts without a contact address, and need legal review.
 - Not deployed. `docs/deploy.md` lists the steps; the Cloudflare steps have not been run.
-- No app icon yet.
+- The app icon is a trial and may change.
 
 Planned work is in `docs/roadmap.md` and the GitHub issues.

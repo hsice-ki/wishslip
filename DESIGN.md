@@ -80,4 +80,4 @@ Sentence case everywhere. No all-caps labels, no eyebrow labels, no monospace.
 
 Plain verbs, sentence case, no em dashes, no buzzwords. Actions keep one name through a flow: "Add a wish" produces "Wish added". Empty states say what to do next ("Paste a link to add your first wish"). Errors say what failed and how to fix it.
 
-No logo yet: the wordmark is the text "Wishslip" in Hanken Grotesk 600.
+Logo, on trial and not final: "W on the slip" (`docs/design/logos/round-2/2b-torn-w-letter.svg`): a white slip with a W and the tear line cut out, on `#1D5C66`. The app icon, splash and favicon in `app/assets/` come from it. In-app, the wordmark is still the text "Wishslip" in Hanken Grotesk 600.
