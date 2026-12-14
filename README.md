@@ -57,3 +57,9 @@ cd app && npm test && npm run typecheck
 - No app icon yet.
 
 Planned work is in `docs/roadmap.md` and the GitHub issues.
+
+## Logo drafts
+
+Not chosen yet.
+
+![Nine logo drafts: torn W, wrapped parcel and gift tag, three of each](docs/design/logos/round-2/preview.png)
